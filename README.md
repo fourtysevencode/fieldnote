@@ -25,7 +25,7 @@ Download [Fieldnote for macOS](https://github.com/fourtysevencode/fieldnote/rele
 
 Quick Search looks through channel names, Markdown text, and tags. Start a term with `#` to match a channel name or tag. The palette button switches between several themes, including High Contrast and True Black. True Black has six preset accents.
 
-Channels, server icons, and app settings save in **Documents/Fieldnote**. **File → Show Library in Finder** takes you there. On upgrade, Fieldnote copies your earlier library from Application Support and keeps the original copy. Export a channel as a standard `.md` file to use it in another app.
+Every regular Fieldnote build opens the same **Documents/Fieldnote** library, including your channels, server icons, and app settings. **File → Show Library in Finder** takes you there. On upgrade, Fieldnote copies your earlier library from Application Support and keeps the original copy. Export a channel as a standard `.md` file to use it in another app.
 
 ## Connect an agent over local MCP
 
@@ -48,6 +48,6 @@ Install the Xcode command-line tools. Then run:
 open build/Fieldnote.app
 ```
 
-Set `FIELDNOTE_ARCH=universal` for both Apple silicon and Intel slices. Set `FIELDNOTE_SDK` to override the selected SDK. Run `python3 Tests/smoke.py` to check migration and MCP against a disposable library.
+Set `FIELDNOTE_ARCH=universal` for both Apple silicon and Intel slices. Set `FIELDNOTE_SDK` to override the selected SDK. Run `python3 Tests/smoke.py` to check upgrades, library migration, and MCP with isolated test app copies and disposable libraries.
 
 Fieldnote uses SwiftUI and AppKit for the interface, WebKit for Markdown preview, and [cmark-gfm](https://github.com/github/cmark-gfm) for Markdown parsing. The vendored parser’s version and license are in `Vendor/cmark-gfm`. The interface was built with the [macOS design skill](https://github.com/ceorkm/macos-design-skill).

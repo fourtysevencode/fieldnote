@@ -169,13 +169,14 @@ enum NoteSort: String, CaseIterable {
     private(set) var notes: [Note] = []
     private(set) var folders: [Folder] = []
     var error: String?
-    private(set) var isLoading = false
+    private(set) var isLoading = true
     private(set) var isReady = false
     private(set) var loadError: String?
     private(set) var settings: LibrarySettings?
     @ObservationIgnored private var pending: [UUID: Note] = [:]
     @ObservationIgnored private var editedNotes: Set<UUID> = []
     @ObservationIgnored private var loadInProgress = false
+    @ObservationIgnored private var libraryLock: LibraryLock?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var folderChangesPending = false
     @ObservationIgnored private var settingsChangesPending = false
@@ -183,16 +184,10 @@ enum NoteSort: String, CaseIterable {
     @ObservationIgnored private let notesDirectory: URL
     @ObservationIgnored private let encoder = JSONEncoder()
 
-    init(root: URL, deferLoading: Bool = false) {
+    init(root: URL) {
         self.root = root
         notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
         encoder.outputFormatting = [.sortedKeys]
-        if deferLoading {
-            isLoading = true
-        } else {
-            do { apply(try LibraryStorage.load(root: root, legacy: nil)) }
-            catch { showLoadError(error) }
-        }
     }
 
     @MainActor func load(migrating legacy: URL?) async {
@@ -206,9 +201,12 @@ enum NoteSort: String, CaseIterable {
             isLoading = false
         }
         do {
-            let snapshot = try await Task.detached(priority: .userInitiated) {
-                try LibraryStorage.load(root: location, legacy: legacy)
+            let (lock, snapshot) = try await Task.detached(priority: .userInitiated) {
+                let lock = try LibraryLock(root: location)
+                let snapshot = try LibraryStorage.load(root: location, legacy: legacy)
+                return (lock, snapshot)
             }.value
+            libraryLock = lock
             apply(snapshot)
         } catch { showLoadError(error) }
     }
@@ -223,23 +221,6 @@ enum NoteSort: String, CaseIterable {
 
     private func showLoadError(_ error: Error) {
         loadError = "Fieldnote could not open its library at \(root.path). \(error.localizedDescription)"
-    }
-
-    static func defaultRoot() -> URL {
-        if let testingPath = ProcessInfo.processInfo.environment["FIELDNOTE_LIBRARY_PATH"], !testingPath.isEmpty {
-            return URL(fileURLWithPath: testingPath, isDirectory: true)
-        }
-        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Fieldnote", isDirectory: true)
-    }
-
-    static func legacyRoot() -> URL? {
-        if ProcessInfo.processInfo.environment["FIELDNOTE_LIBRARY_PATH"] != nil {
-            guard let path = ProcessInfo.processInfo.environment["FIELDNOTE_LEGACY_LIBRARY_PATH"], !path.isEmpty else { return nil }
-            return URL(fileURLWithPath: path, isDirectory: true)
-        }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Fieldnote", isDirectory: true)
     }
 
     func storeSettings(_ newSettings: LibrarySettings) {

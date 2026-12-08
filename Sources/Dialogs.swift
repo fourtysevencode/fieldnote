@@ -121,7 +121,7 @@ struct WorkspaceDialog: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if workspace.mcpEnabled {
+            if workspace.mcpState == .running {
                 Menu("Add to an Agent…") {
                     ForEach(MCPClient.allCases) { client in
                         Button(client.rawValue) { workspace.registerMCP(client) }
@@ -134,6 +134,16 @@ struct WorkspaceDialog: View {
                         Text("Adding to \(client.rawValue)…")
                     }
                     .foregroundStyle(palette.muted)
+                }
+            } else if workspace.mcpEnabled {
+                if workspace.mcpState == .starting {
+                    HStack(spacing: 7) {
+                        ProgressView().controlSize(.small)
+                        Text("Starting Local MCP…")
+                    }
+                    .foregroundStyle(palette.muted)
+                } else {
+                    Button("Retry Local MCP") { workspace.startMCP() }
                 }
             }
             if let message = workspace.mcpMessage {

@@ -30,6 +30,10 @@ struct FocusRequest: Equatable {
     let target: WorkspaceFocus
 }
 
+enum MCPState {
+    case stopped, starting, running
+}
+
 enum WorkspaceSheet: String, Identifiable {
     case shortcuts, settings, folder, tags, move
     var id: Self { self }
@@ -42,12 +46,6 @@ enum Confirmation: String, Identifiable {
 
 @Observable final class Workspace {
     let library: Library
-    private static let legacyPreferences: UserDefaults = {
-        if let path = ProcessInfo.processInfo.environment["FIELDNOTE_LIBRARY_PATH"], !path.isEmpty {
-            return UserDefaults(suiteName: "local.fieldnote.markdown.testing") ?? .standard
-        }
-        return .standard
-    }()
     var scope: LibraryScope = .all
     var sort: NoteSort = .edited {
         didSet { persistSettings() }
@@ -76,7 +74,9 @@ enum Confirmation: String, Identifiable {
     @ObservationIgnored private var restoringSettings = false
     @ObservationIgnored private var windowFrame: String?
     @ObservationIgnored private lazy var mcpTransport = MCPTransport()
+    @ObservationIgnored private var mcpStartTask: Task<Void, Never>?
     private(set) var mcpEnabled = false
+    private(set) var mcpState: MCPState = .stopped
     private(set) var registeringClient: MCPClient?
     private(set) var mcpMessage: String?
 
@@ -100,12 +100,11 @@ enum Confirmation: String, Identifiable {
 
     init(library: Library) {
         self.library = library
-        if library.isReady { restoreSettings() }
     }
 
     @MainActor func loadLibrary() async {
         guard !library.isReady else { return }
-        await library.load(migrating: Library.legacyRoot())
+        await library.load(migrating: FieldnoteLocation.legacyLibrary)
         if library.isReady { restoreSettings() }
     }
 
@@ -118,14 +117,15 @@ enum Confirmation: String, Identifiable {
         sort = settings.sort.flatMap(NoteSort.init(rawValue:)) ?? .edited
         mode = settings.mode.flatMap(EditorMode.init(rawValue:)) ?? .preview
         windowFrame = settings.windowFrame
-        if settings.mcpEnabled == true { setMCPEnabled(true) }
+        mcpEnabled = settings.mcpEnabled ?? false
         selectedID = visibleNotes.first { $0.id == settings.lastNote }?.id ?? visibleNotes.first?.id
         restoringSettings = false
         persistSettings()
+        startMCP()
     }
 
     private static func previousSettings() -> LibrarySettings {
-        let defaults = legacyPreferences
+        let defaults = UserDefaults.standard
         let appearance = defaults.string(forKey: "appearance")
         let legacyTheme: Theme? = switch appearance {
         case "Light": .daylight
@@ -172,32 +172,54 @@ enum Confirmation: String, Identifiable {
 
     func setMCPEnabled(_ enable: Bool) {
         guard library.isReady, enable != mcpEnabled else { return }
-        mcpMessage = nil
+        mcpEnabled = enable
+        persistSettings()
+        library.flush()
         if enable {
-            do {
-                try mcpTransport.start { [weak self] request in
-                    guard let self, self.mcpEnabled else { return nil }
-                    return FieldnoteMCP.reply(to: request, workspace: self)
-                }
-                mcpEnabled = true
-            } catch {
-                mcpMessage = "Couldn’t start the local MCP server. \(error.localizedDescription)"
-            }
+            startMCP()
         } else {
             stopMCP()
+            mcpMessage = nil
         }
-        persistSettings()
-        if !restoringSettings { library.flush() }
+    }
+
+    func startMCP() {
+        guard mcpEnabled, mcpState == .stopped else { return }
+        mcpState = .starting
+        mcpMessage = nil
+        mcpStartTask = Task { @MainActor [weak self] in
+            let delays: [Duration] = [.zero, .milliseconds(150), .milliseconds(300),
+                                      .milliseconds(600), .seconds(1), .seconds(2)]
+            defer { if !Task.isCancelled { self?.mcpStartTask = nil } }
+            for (attempt, delay) in delays.enumerated() {
+                if delay > .zero { try? await Task.sleep(for: delay) }
+                guard !Task.isCancelled, let self, mcpEnabled else { return }
+                do {
+                    try mcpTransport.start { [weak self] request in
+                        guard let self, self.mcpEnabled, self.mcpState == .running else { return nil }
+                        return FieldnoteMCP.reply(to: request, workspace: self)
+                    }
+                    mcpState = .running
+                    return
+                } catch {
+                    if attempt < delays.count - 1, MCPTransport.isListenerBusy(error) { continue }
+                    mcpState = .stopped
+                    mcpMessage = "Couldn’t start the local MCP server. \(error.localizedDescription)"
+                    return
+                }
+            }
+        }
     }
 
     func stopMCP() {
-        guard mcpEnabled else { return }
-        mcpEnabled = false
-        mcpTransport.stop()
+        mcpStartTask?.cancel()
+        mcpStartTask = nil
+        if mcpState == .running { mcpTransport.stop() }
+        mcpState = .stopped
     }
 
     func registerMCP(_ client: MCPClient) {
-        guard mcpEnabled, registeringClient == nil, let bridge = Bundle.main.executableURL else { return }
+        guard mcpState == .running, registeringClient == nil, let bridge = Bundle.main.executableURL else { return }
         registeringClient = client
         mcpMessage = nil
         Task { @MainActor [weak self] in
@@ -208,7 +230,7 @@ enum Confirmation: String, Identifiable {
                 } catch { return error.localizedDescription }
             }.value
             self?.registeringClient = nil
-            self?.mcpMessage = status
+            if self?.mcpState == .running { self?.mcpMessage = status }
         }
     }
 
@@ -584,7 +606,7 @@ final class MenuAction {
 
 @main
 final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
-    private let workspace = Workspace(library: Library(root: Library.defaultRoot(), deferLoading: true))
+    private let workspace = Workspace(library: Library(root: FieldnoteLocation.library))
     private var window: NSWindow?
 
     static func main() {

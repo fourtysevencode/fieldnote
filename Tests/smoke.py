@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Exercise migration, Markdown resources, and MCP against a disposable library."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
+import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +63,7 @@ def run(bundle):
         previous_settings = {"mcpEnabled": True, "theme": "True Black", "blackAccent": "Mint", "mode": "Live"}
         (legacy / "Settings.json").write_text(json.dumps(previous_settings))
         assert rpc(executable, env, "ping").returncode != 0, "MCP accepted requests before launch"
-        app = subprocess.Popen([executable], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        app = launch(executable, env)
         try:
             start = time.monotonic()
             while True:
@@ -117,10 +120,103 @@ def run(bundle):
             print(f"MCP ready in {ready_time:.2f}s on this run.")
             print("Passed migration, scoped resource access, search, creation, editing, stale revisions, Trash, and disk persistence.")
         finally:
-            app.terminate()
-            app.wait(timeout=10)
+            stop(app)
         assert rpc(executable, env, "ping").returncode != 0, "MCP accepted requests after the app stopped"
 
 
+def wait_for(check, app, failure):
+    deadline = time.monotonic() + 10
+    while app.poll() is None and time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.1)
+    raise AssertionError(failure)
+
+
+def launch(executable, env):
+    return subprocess.Popen([executable], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stop(app):
+    if app.poll() is None:
+        app.terminate()
+    app.wait(timeout=10)
+
+
+def verify_shared_library(bundle, upgrade):
+    executable = str(bundle.resolve() / "Contents/MacOS/Fieldnote")
+    upgraded_executable = str(upgrade.resolve() / "Contents/MacOS/Fieldnote")
+    instance = uuid.uuid4().hex[:16]
+    runtime = Path(f"/private/tmp/fieldnote-mcp-{os.geteuid()}-{instance}")
+    runtime.mkdir(mode=0o700)
+    try:
+        with tempfile.TemporaryDirectory(prefix="fieldnote-restart-") as folder:
+            library = Path(folder)
+            settings = library / "Settings.json"
+            settings.write_text(json.dumps({"mcpEnabled": True, "theme": "Forest", "fontSize": 18}))
+            env = dict(os.environ, FIELDNOTE_LIBRARY_PATH=str(library),
+                       FIELDNOTE_LEGACY_LIBRARY_PATH="", FIELDNOTE_MCP_INSTANCE=instance)
+            lock = os.open(runtime / "lock", os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                app = launch(executable, env)
+                try:
+                    wait_for(lambda: bool(json.loads(settings.read_text()).get("lastNote")),
+                             app, "Fieldnote did not finish opening the library.")
+                    assert json.loads(settings.read_text())["mcpEnabled"] is True, (
+                        "A busy listener reset the saved MCP setting."
+                    )
+                    assert rpc(executable, env, "ping").returncode != 0
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    wait_for(lambda: rpc(executable, env, "ping").returncode == 0,
+                             app, "Fieldnote did not start MCP after its endpoint became available.")
+                    with (library / ".fieldnote.lock").open("r") as library_lock:
+                        try:
+                            fcntl.flock(library_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            pass
+                        else:
+                            raise AssertionError("A second app could take the open library's lock.")
+                    channel = check_ok(tool(executable, env, "create_channel", {
+                        "title": "Upgrade check", "markdown": "Same note after the update."
+                    }))["channel"]
+                finally:
+                    stop(app)
+            finally:
+                os.close(lock)
+
+            assert json.loads(settings.read_text())["mcpEnabled"] is True
+            relaunched = launch(upgraded_executable, env)
+            try:
+                wait_for(lambda: rpc(upgraded_executable, env, "ping").returncode == 0,
+                         relaunched, "MCP did not restart using the saved preference.")
+                prefs = json.loads(settings.read_text())
+                assert prefs["mcpEnabled"] is True and prefs["theme"] == "Forest" and prefs["fontSize"] == 18
+                read_back = check_ok(tool(upgraded_executable, env, "read_channel", {"channel_id": channel["id"]}))
+                assert read_back["channel"]["markdown"] == "Same note after the update."
+            finally:
+                stop(relaunched)
+        print("Passed MCP preference retention, busy-endpoint recovery, and shared notes/settings across app builds.")
+    finally:
+        shutil.rmtree(runtime)
+
+
+def make_test_build(source, destination, build_offset):
+    subprocess.run(["/usr/bin/ditto", source, destination], check=True)
+    info_path = destination / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleIdentifier"] = "local.fieldnote.markdown.test"
+    info["CFBundleVersion"] = str(int(info["CFBundleVersion"]) + build_offset)
+    info_path.write_bytes(plistlib.dumps(info))
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", destination], check=True, capture_output=True)
+
+
 if __name__ == "__main__":
-    run(Path(sys.argv[1] if len(sys.argv) > 1 else "build/Fieldnote.app"))
+    bundle = Path(sys.argv[1] if len(sys.argv) > 1 else "build/Fieldnote.app").resolve()
+    with tempfile.TemporaryDirectory(prefix="fieldnote-test-apps-") as directory:
+        test_bundle = Path(directory) / "Fieldnote Test.app"
+        upgrade_bundle = Path(directory) / "Fieldnote Upgraded Test.app"
+        make_test_build(bundle, test_bundle, build_offset=0)
+        make_test_build(bundle, upgrade_bundle, build_offset=1)
+        verify_shared_library(test_bundle, upgrade_bundle)
+        run(test_bundle)

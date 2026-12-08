@@ -10,6 +10,11 @@ final class MCPTransport {
     private var listener: Listener?
     private var connections = Set<Int32>()
 
+    static func isListenerBusy(_ error: Error) -> Bool {
+        guard let reason = error as? TransportError, case .alreadyRunning = reason else { return false }
+        return true
+    }
+
     func start(handler: @escaping (Data) -> Data?) throws {
         dispatchPrecondition(condition: .onQueue(.main))
         if generation != nil { return }
@@ -209,7 +214,7 @@ private extension MCPTransport {
         var lock: String { directory + "/lock" }
 
         init() throws {
-            let instance = ProcessInfo.processInfo.environment["FIELDNOTE_MCP_INSTANCE"]
+            let instance = FieldnoteLocation.mcpTestInstance
             if let instance {
                 let bytes = instance.utf8
                 let letters: ClosedRange<UInt8> = 65...90
