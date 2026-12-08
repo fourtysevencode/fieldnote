@@ -78,6 +78,7 @@ enum Confirmation: String, Identifiable {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var restoringSettings = false
     @ObservationIgnored private var windowFrame: String?
+    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     let onlineMCP = MCPOnlineSession()
     let updater = AppUpdater()
     @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
@@ -137,7 +138,8 @@ enum Confirmation: String, Identifiable {
 
     private func restoreSettings() {
         restoringSettings = true
-        let settings = library.settings ?? Self.previousSettings()
+        let savedSettings = library.settings
+        let settings = savedSettings ?? Self.previousSettings()
         restoreAppearance(from: settings)
         fontSize = min(22, max(12, settings.fontSize ?? 15))
         sort = settings.sort.flatMap(NoteSort.init(rawValue:)) ?? .edited
@@ -148,6 +150,13 @@ enum Confirmation: String, Identifiable {
         selectedID = visibleNotes.first { $0.id == settings.lastNote }?.id ?? visibleNotes.first?.id
         restoringSettings = false
         persistSettings()
+        if let appVersion, let savedSettings {
+            // Existing libraries from before version tracking also get the first upgrade notice.
+            let upgraded = savedSettings.lastLaunchedVersion.map {
+                appVersion.compare($0, options: .numeric) == .orderedDescending
+            } ?? true
+            if upgraded { flash("Updated to \(appVersion)", for: .seconds(5)) }
+        }
         startMCP()
     }
 
@@ -187,7 +196,8 @@ enum Confirmation: String, Identifiable {
                                               fontSize: fontSize, sort: sort.rawValue, mode: mode.rawValue,
                                               lastNote: selectedID, windowFrame: windowFrame,
                                               mcpEnabled: mcpEnabled,
-                                              automaticallyChecksForUpdates: automaticallyChecksForUpdates))
+                                              automaticallyChecksForUpdates: automaticallyChecksForUpdates,
+                                              lastLaunchedVersion: appVersion))
     }
 
     func restoreWindowFrame(_ window: NSWindow) {
@@ -609,11 +619,11 @@ enum Confirmation: String, Identifiable {
         flash("Markdown copied")
     }
 
-    func flash(_ message: String) {
+    func flash(_ message: String, for duration: Duration = .seconds(2.5)) {
         noticeTask?.cancel()
         notice = message
         noticeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             self?.notice = nil
         }

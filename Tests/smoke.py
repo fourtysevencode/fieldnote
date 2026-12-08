@@ -151,6 +151,9 @@ def stop(app):
 def verify_shared_library(bundle, upgrade):
     executable = str(bundle.resolve() / "Contents/MacOS/Fieldnote")
     upgraded_executable = str(upgrade.resolve() / "Contents/MacOS/Fieldnote")
+    version = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    upgraded_version = plistlib.loads((upgrade / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    assert version != upgraded_version
     instance = uuid.uuid4().hex[:16]
     runtime = Path(f"/private/tmp/fieldnote-mcp-{os.geteuid()}-{instance}")
     runtime.mkdir(mode=0o700)
@@ -192,9 +195,11 @@ def verify_shared_library(bundle, upgrade):
                 os.close(lock)
 
             assert json.loads(settings.read_text())["mcpEnabled"] is True
+            assert json.loads(settings.read_text())["lastLaunchedVersion"] == version
             relaunched = launch(upgraded_executable, env)
             try:
-                wait_for(lambda: rpc(upgraded_executable, env, "ping").returncode == 0,
+                wait_for(lambda: rpc(upgraded_executable, env, "ping").returncode == 0 and
+                         json.loads(settings.read_text()).get("lastLaunchedVersion") == upgraded_version,
                          relaunched, "MCP did not restart using the saved preference.")
                 prefs = json.loads(settings.read_text())
                 assert prefs["mcpEnabled"] is True and prefs["theme"] == "Forest" and prefs["fontSize"] == 18
@@ -214,6 +219,9 @@ def make_test_build(source, destination, build_offset):
     info = plistlib.loads(info_path.read_bytes())
     info["CFBundleIdentifier"] = "local.fieldnote.markdown.test"
     info["CFBundleVersion"] = str(int(info["CFBundleVersion"]) + build_offset)
+    version = info["CFBundleShortVersionString"].split(".")
+    version[-1] = str(int(version[-1]) + build_offset)
+    info["CFBundleShortVersionString"] = ".".join(version)
     info_path.write_bytes(plistlib.dumps(info))
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", destination], check=True, capture_output=True)
 

@@ -67,6 +67,7 @@ struct LibrarySettings: Codable, Equatable, Sendable {
     var windowFrame: String?
     var mcpEnabled: Bool?
     var automaticallyChecksForUpdates: Bool?
+    var lastLaunchedVersion: String?
 }
 
 struct LibrarySnapshot: Sendable {
