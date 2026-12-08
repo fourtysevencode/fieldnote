@@ -688,7 +688,10 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             if workspace.library.isReady {
                 workspace.updatePreferenceChanged = { [weak self] enabled in self?.scheduleUpdates(enabled) }
                 workspace.checkForUpdates = { [weak self] in
-                    self?.workspace.updater.checkForUpdate(manual: true) { [weak self] update in self?.install(update) }
+                    self?.workspace.updater.checkForUpdate(manual: true) { [weak self] update in
+                        guard let self else { update.discard(); return }
+                        try await self.install(update)
+                    }
                 }
                 scheduleUpdates(workspace.automaticallyChecksForUpdates)
             }
@@ -696,12 +699,28 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     @MainActor private func scheduleUpdates(_ enabled: Bool) {
-        workspace.updater.scheduleChecks(enabled: enabled) { [weak self] update in self?.install(update) }
+        workspace.updater.scheduleChecks(enabled: enabled) { [weak self] update in
+            guard let self else { update.discard(); return }
+            try await self.install(update)
+        }
     }
 
-    private func install(_ update: PreparedUpdate) {
+    @MainActor private func install(_ update: PreparedUpdate) async throws {
+        // AppKit can ignore termination while a sheet is attached, before it consults the delegate.
+        while workspace.sheet != nil || workspace.confirmation != nil || window?.attachedSheet != nil ||
+                NSApp.modalWindow != nil {
+            if workspace.sheet == .settings { workspace.sheet = nil }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
         preparedUpdate = update
-        NSApp.terminate(nil)
+        NSApp.terminate(self)
+        if preparedUpdate != nil {
+            preparedUpdate = nil
+            let message = "Fieldnote couldn’t restart. Check for updates to try again."
+            workspace.flash(message)
+            throw UpdateError(message)
+        }
     }
 
     private func showMainWindow() -> NSWindow {
@@ -751,19 +770,21 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         workspace.library.flush()
         if let update = preparedUpdate {
             preparedUpdate = nil
-            do {
-                guard !workspace.library.hasUnsavedChanges else {
-                    workspace.flash("Save your changes before installing the update.")
-                    update.discard()
-                    return .terminateCancel
+            let message: String
+            if workspace.library.hasUnsavedChanges {
+                message = "Save your changes before installing the update."
+            } else {
+                do {
+                    try update.handOff()
+                    return .terminateNow
+                } catch {
+                    message = "Fieldnote couldn’t start the update installer."
                 }
-                try update.handOff()
-                return .terminateNow
-            } catch {
-                update.discard()
-                workspace.flash("Fieldnote couldn’t start the update installer.")
-                return .terminateCancel
             }
+            update.discard()
+            workspace.updater.reportRestartFailure(message)
+            workspace.flash(message)
+            return .terminateCancel
         }
         guard workspace.library.hasUnsavedChanges else { return .terminateNow }
         let alert = NSAlert()

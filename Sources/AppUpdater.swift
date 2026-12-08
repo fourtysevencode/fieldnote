@@ -10,7 +10,7 @@ import Security
     @ObservationIgnored private var check: Task<Void, Never>?
     @ObservationIgnored private var offeredVersion: String?
 
-    @MainActor func scheduleChecks(enabled: Bool, install: @escaping (PreparedUpdate) -> Void) {
+    @MainActor func scheduleChecks(enabled: Bool, install: @escaping @MainActor (PreparedUpdate) async throws -> Void) {
         schedule?.cancel()
         stopCheck()
         message = nil
@@ -24,7 +24,8 @@ import Security
         }
     }
 
-    @MainActor func checkForUpdate(manual: Bool = false, install: @escaping (PreparedUpdate) -> Void) {
+    @MainActor func checkForUpdate(manual: Bool = false,
+                                   install: @escaping @MainActor (PreparedUpdate) async throws -> Void) {
         guard !busy, !FieldnoteLocation.isTestBuild else { return }
         busy = true
         message = manual ? "Checking for updates…" : nil
@@ -52,7 +53,12 @@ import Security
                         try Task.checkCancellation()
                         message = "Downloading Fieldnote \(release.version)…"
                         let update = try await release.prepare()
-                        install(update)
+                        message = "Update ready. Restarting Fieldnote…"
+                        do { try await install(update) }
+                        catch {
+                            update.discard()
+                            throw error
+                        }
                         return
                     }
                     try await Task.sleep(for: .seconds(2))
@@ -67,6 +73,10 @@ import Security
     func stopCheck() {
         check?.cancel()
         check = nil
+    }
+
+    func reportRestartFailure(_ message: String) {
+        self.message = message
     }
 }
 
@@ -238,7 +248,7 @@ struct PreparedUpdate: Sendable {
     }
 }
 
-private struct UpdateError: LocalizedError {
+struct UpdateError: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
 }
