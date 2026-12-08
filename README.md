@@ -33,6 +33,8 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 
 ## Connect an agent over local MCP
 
+The **MCP** menu in Fieldnote’s menu bar provides quick access to Local MCP, client registration, manual setup, and online sharing.
+
 1. Keep Fieldnote open. In **Settings**, turn on **Local MCP**.
 2. Choose **Add to an Agent** and select **Claude Desktop**, **Claude Code**, **Codex**, or **Gemini CLI**. Restart the client after registering. Claude Code and Codex registration use their installed command-line tools.
 3. Ask your agent to list Fieldnote channels or to read and edit a specific channel.

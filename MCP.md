@@ -1,5 +1,7 @@
 # Connect Fieldnote to an MCP client
 
+Use the **MCP** menu in Fieldnote’s menu bar to open setup, toggle Local MCP, or stop an online session.
+
 ## Online MCP
 
 1. Open **Fieldnote → Settings → Online MCP** and choose an access level.

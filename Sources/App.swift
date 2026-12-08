@@ -34,6 +34,10 @@ enum MCPState {
     case stopped, starting, running
 }
 
+enum MCPPanel {
+    case manual, online
+}
+
 enum WorkspaceSheet: String, Identifiable {
     case shortcuts, settings, folder, tags, move
     var id: Self { self }
@@ -67,6 +71,7 @@ enum Confirmation: String, Identifiable {
     var focusRequest: FocusRequest?
     var editorRequest: EditorRequest?
     var sheet: WorkspaceSheet?
+    var mcpPanel: MCPPanel?
     var confirmation: Confirmation?
     var folderBeingEdited: UUID?
     var notice: String?
@@ -246,6 +251,11 @@ enum Confirmation: String, Identifiable {
         mcpStartTask = nil
         if mcpState == .running { mcpTransport.stop() }
         mcpState = .stopped
+    }
+
+    func showSettings(_ panel: MCPPanel? = nil) {
+        mcpPanel = panel
+        sheet = .settings
     }
 
     func startOnlineMCP(access: MCPOnlineAccess, route: MCPOnlineRoute) {
@@ -638,11 +648,13 @@ extension Note {
 }
 
 final class MenuAction {
-    var enabled: () -> Bool
-    var run: () -> Void
+    let enabled: () -> Bool
+    let checked: (() -> Bool)?
+    let run: () -> Void
 
-    init(enabled: @escaping () -> Bool, run: @escaping () -> Void) {
+    init(enabled: @escaping () -> Bool, checked: (() -> Bool)?, run: @escaping () -> Void) {
         self.enabled = enabled
+        self.checked = checked
         self.run = run
     }
 }
@@ -775,7 +787,9 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        (item.representedObject as? MenuAction)?.enabled() ?? true
+        guard let action = item.representedObject as? MenuAction else { return true }
+        if let checked = action.checked { item.state = checked() ? .on : .off }
+        return action.enabled()
     }
 
     private func setUpMenus() {
@@ -786,6 +800,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let edit = submenu("Edit", in: main)
         let format = submenu("Format", in: main)
         let view = submenu("View", in: main)
+        let mcp = submenu("MCP", in: main)
         let windowMenu = submenu("Window", in: main)
         let help = submenu("Help", in: main)
         let ws = workspace
@@ -795,7 +810,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
         system("About Fieldnote", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), in: app)
         app.addItem(.separator())
-        command("Settings…", ",", in: app, enabled: libraryReady) { ws.sheet = .settings }
+        command("Settings…", ",", in: app, enabled: libraryReady) { ws.showSettings() }
         app.addItem(.separator())
         system("Hide Fieldnote", #selector(NSApplication.hide(_:)), "h", in: app)
         system("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], in: app)
@@ -882,6 +897,28 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             }
         }
 
+        command("Local MCP", "", in: mcp, enabled: libraryReady, checked: { ws.mcpEnabled }) {
+            ws.setMCPEnabled(!ws.mcpEnabled)
+        }
+        command("Retry Local MCP", "", in: mcp, enabled: { ws.mcpEnabled && ws.mcpState == .stopped }) {
+            ws.startMCP()
+        }
+        command("Manual Setup…", "", in: mcp, enabled: { libraryReady() && Bundle.main.executableURL != nil }) {
+            ws.showSettings(.manual)
+        }
+        let agents = submenu("Add to an Agent", in: mcp)
+        for client in MCPClient.allCases {
+            command(client.rawValue, "", in: agents, enabled: { ws.mcpState == .running && ws.registeringClient == nil }) {
+                ws.showSettings()
+                ws.registerMCP(client)
+            }
+        }
+        mcp.addItem(.separator())
+        command("Online MCP…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.online) }
+        command("Stop Online MCP", "", in: mcp, enabled: {
+            ws.onlineMCP.starting || ws.onlineMCP.connection != nil
+        }) { ws.onlineMCP.stop() }
+
         system("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", in: windowMenu)
         system("Zoom", #selector(NSWindow.performZoom(_:)), in: windowMenu)
         system("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], in: windowMenu)
@@ -906,11 +943,12 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     private func command(_ title: String, _ key: String, _ modifiers: NSEvent.ModifierFlags = .command,
-                         in menu: NSMenu, enabled: @escaping () -> Bool = { true }, run: @escaping () -> Void) {
+                         in menu: NSMenu, enabled: @escaping () -> Bool = { true }, checked: (() -> Bool)? = nil,
+                         run: @escaping () -> Void) {
         let item = NSMenuItem(title: title, action: #selector(invoke(_:)), keyEquivalent: key)
         item.target = self
         item.keyEquivalentModifierMask = modifiers
-        item.representedObject = MenuAction(enabled: enabled, run: run)
+        item.representedObject = MenuAction(enabled: enabled, checked: checked, run: run)
         menu.addItem(item)
     }
 }

@@ -1,8 +1,6 @@
 import SwiftUI
 
 struct WorkspaceDialog: View {
-    private enum MCPPanel { case manual, online }
-
     @Bindable var workspace: Workspace
     let palette: Palette
     let sheet: WorkspaceSheet
@@ -10,8 +8,9 @@ struct WorkspaceDialog: View {
     @ViewState private var text = ""
     @ViewState private var destination = ""
     @ViewState private var serverIcon = "folder.fill"
-    @ViewState private var mcpPanel: MCPPanel?
     @FocusState private var editing: Bool
+
+    private var mcpPanel: MCPPanel? { sheet == .settings ? workspace.mcpPanel : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -55,7 +54,7 @@ struct WorkspaceDialog: View {
             HStack {
                 Spacer()
                 if mcpPanel != nil {
-                    Button("Back to Settings") { mcpPanel = nil }.keyboardShortcut(.defaultAction)
+                    Button("Back to Settings") { workspace.mcpPanel = nil }.keyboardShortcut(.defaultAction)
                 } else if sheet == .shortcuts || sheet == .settings {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 } else {
@@ -84,7 +83,7 @@ struct WorkspaceDialog: View {
             }
         }
         .onExitCommand {
-            if mcpPanel != nil { mcpPanel = nil }
+            if mcpPanel != nil { workspace.mcpPanel = nil }
             else { dismiss() }
         }
     }
@@ -150,9 +149,9 @@ struct WorkspaceDialog: View {
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 9) {
-                Button("Manual Setup…") { mcpPanel = .manual }
+                Button("Manual Setup…") { workspace.mcpPanel = .manual }
                     .disabled(Bundle.main.executableURL == nil)
-                Button("Online MCP…") { mcpPanel = .online }
+                Button("Online MCP…") { workspace.mcpPanel = .online }
                 if workspace.mcpState == .running {
                     Menu("Add to an Agent…") {
                         ForEach(MCPClient.allCases) { client in
