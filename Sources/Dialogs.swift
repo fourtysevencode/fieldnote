@@ -8,6 +8,7 @@ struct WorkspaceDialog: View {
     @ViewState private var text = ""
     @ViewState private var destination = ""
     @ViewState private var serverIcon = "folder.fill"
+    @ViewState private var showingManualSetup = false
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -18,7 +19,12 @@ struct WorkspaceDialog: View {
 
             switch sheet {
             case .shortcuts: shortcuts
-            case .settings: settings
+            case .settings:
+                if showingManualSetup, let executable = Bundle.main.executableURL {
+                    MCPManualSetup(configuration: MCPConfiguration(executable: executable), palette: palette)
+                } else {
+                    settings
+                }
             case .folder:
                 input("Server name")
                 HStack(spacing: 9) {
@@ -44,7 +50,9 @@ struct WorkspaceDialog: View {
 
             HStack {
                 Spacer()
-                if sheet == .shortcuts || sheet == .settings {
+                if showingManualSetup {
+                    Button("Back to Settings") { showingManualSetup = false }.keyboardShortcut(.defaultAction)
+                } else if sheet == .shortcuts || sheet == .settings {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -55,7 +63,7 @@ struct WorkspaceDialog: View {
             }
         }
         .padding(24)
-        .frame(width: sheet == .shortcuts ? 535 : (sheet == .settings ? 454 : 384))
+        .frame(width: showingManualSetup ? 560 : (sheet == .shortcuts ? 535 : (sheet == .settings ? 454 : 384)))
         .foregroundStyle(palette.ink)
         .onAppear {
             switch sheet {
@@ -71,13 +79,16 @@ struct WorkspaceDialog: View {
             default: break
             }
         }
-        .onExitCommand { dismiss() }
+        .onExitCommand {
+            if showingManualSetup { showingManualSetup = false }
+            else { dismiss() }
+        }
     }
 
     private var title: String {
         switch sheet {
         case .shortcuts: "Keyboard Shortcuts"
-        case .settings: "Settings"
+        case .settings: showingManualSetup ? "Manual MCP Setup" : "Settings"
         case .folder: workspace.folderBeingEdited == nil ? "New Server" : "Server Settings"
         case .tags: "Edit Tags"
         case .move: "Move Channel"
@@ -121,13 +132,19 @@ struct WorkspaceDialog: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if workspace.mcpState == .running {
-                Menu("Add to an Agent…") {
-                    ForEach(MCPClient.allCases) { client in
-                        Button(client.rawValue) { workspace.registerMCP(client) }
+            HStack(spacing: 9) {
+                Button("Manual Setup…") { showingManualSetup = true }
+                    .disabled(Bundle.main.executableURL == nil)
+                if workspace.mcpState == .running {
+                    Menu("Add to an Agent…") {
+                        ForEach(MCPClient.allCases) { client in
+                            Button(client.rawValue) { workspace.registerMCP(client) }
+                        }
                     }
+                    .disabled(workspace.registeringClient != nil)
                 }
-                .disabled(workspace.registeringClient != nil)
+            }
+            if workspace.mcpState == .running {
                 if let client = workspace.registeringClient {
                     HStack(spacing: 7) {
                         ProgressView().controlSize(.small)

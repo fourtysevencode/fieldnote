@@ -37,6 +37,8 @@ The connection uses a local stdio bridge and a private Unix socket. With the tog
 
 If you move Fieldnote.app after registration, the client will still have the old executable path. Move the app to its intended location before registering. To register it again, remove the old Fieldnote entry from your client and use **Add to an Agent**.
 
+For a different chatbot, open **Fieldnote → Settings → Manual Setup**. Choose **Command** to copy the server name, executable path, and argument separately, or copy the **JSON** or **TOML** snippet. Add the entry to a chatbot on this Mac that supports local stdio MCP, then keep Fieldnote open with Local MCP on.
+
 The registration formats follow the client documentation. [Claude Code](https://code.claude.com/docs/en/mcp) · [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) · [Codex](https://developers.openai.com/codex/mcp) · [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
 
 ## Build from source

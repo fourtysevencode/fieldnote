@@ -102,6 +102,16 @@ enum Confirmation: String, Identifiable {
         self.library = library
     }
 
+    @MainActor func prepareLaunchAppearance() async {
+        let root = library.root
+        let legacy = FieldnoteLocation.legacyLibrary
+        let settings = await Task.detached(priority: .userInitiated) {
+            try? LibraryStorage.startupSettings(root: root, legacy: legacy)
+        }.value
+        restoreAppearance(from: settings ?? Self.previousSettings())
+        applyTheme()
+    }
+
     @MainActor func loadLibrary() async {
         guard !library.isReady else { return }
         await library.load(migrating: FieldnoteLocation.legacyLibrary)
@@ -111,8 +121,7 @@ enum Confirmation: String, Identifiable {
     private func restoreSettings() {
         restoringSettings = true
         let settings = library.settings ?? Self.previousSettings()
-        theme = settings.theme.flatMap(Theme.init(rawValue:)) ?? .graphite
-        blackAccent = settings.blackAccent.flatMap(BlackAccent.init(rawValue:)) ?? .lavender
+        restoreAppearance(from: settings)
         fontSize = min(22, max(12, settings.fontSize ?? 15))
         sort = settings.sort.flatMap(NoteSort.init(rawValue:)) ?? .edited
         mode = settings.mode.flatMap(EditorMode.init(rawValue:)) ?? .preview
@@ -122,6 +131,13 @@ enum Confirmation: String, Identifiable {
         restoringSettings = false
         persistSettings()
         startMCP()
+    }
+
+    private func restoreAppearance(from settings: LibrarySettings) {
+        let savedTheme = settings.theme.flatMap(Theme.init(rawValue:)) ?? .graphite
+        let savedAccent = settings.blackAccent.flatMap(BlackAccent.init(rawValue:)) ?? .lavender
+        if theme != savedTheme { theme = savedTheme }
+        if blackAccent != savedAccent { blackAccent = savedAccent }
     }
 
     private static func previousSettings() -> LibrarySettings {
@@ -620,6 +636,16 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpMenus()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await workspace.prepareLaunchAppearance()
+            let appWindow = showMainWindow()
+            await workspace.loadLibrary()
+            workspace.restoreWindowFrame(appWindow)
+        }
+    }
+
+    private func showMainWindow() -> NSWindow {
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1250, height: 840)
         let size = NSSize(width: min(1216, screen.width - 32), height: min(800, screen.height - 32))
         let appWindow = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -635,14 +661,9 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         appWindow.center()
         appWindow.delegate = self
         window = appWindow
-        workspace.applyTheme()
         appWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        Task { @MainActor [weak self, weak appWindow] in
-            guard let self else { return }
-            await workspace.loadLibrary()
-            if let appWindow { workspace.restoreWindowFrame(appWindow) }
-        }
+        return appWindow
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

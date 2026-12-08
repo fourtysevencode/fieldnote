@@ -1,6 +1,38 @@
 import Darwin
 import Foundation
 
+struct MCPConfiguration {
+    static let name = "fieldnote"
+    static let arguments = ["--mcp-stdio"]
+
+    let executable: URL
+
+    var command: String { executable.path }
+    var arguments: [String] { Self.arguments }
+
+    var entry: [String: Any] {
+        ["command": command, "args": arguments]
+    }
+
+    func json() throws -> String {
+        let document = ["mcpServers": [MCPConfiguration.name: entry]]
+        let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    func toml() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        func quoted(_ value: String) throws -> String {
+            // JSON string escapes also work in TOML basic strings once DEL is escaped.
+            let encoded = try encoder.encode(value)
+            return String(decoding: encoded, as: UTF8.self).replacingOccurrences(of: "\u{007F}", with: "\\u007f")
+        }
+        let values = try arguments.map(quoted).joined(separator: ", ")
+        return "[mcp_servers.\(MCPConfiguration.name)]\ncommand = \(try quoted(command))\nargs = [\(values)]\n"
+    }
+}
+
 enum MCPClient: String, CaseIterable, Identifiable, Sendable {
     case claudeDesktop = "Claude Desktop"
     case claudeCode = "Claude Code"
@@ -8,9 +40,6 @@ enum MCPClient: String, CaseIterable, Identifiable, Sendable {
     case geminiCLI = "Gemini CLI"
 
     var id: Self { self }
-
-    private static let name = "fieldnote"
-    private static let bridgeArguments = ["--mcp-stdio"]
 
     func register(bridge: URL) throws {
         let files = FileManager.default
@@ -28,32 +57,32 @@ enum MCPClient: String, CaseIterable, Identifiable, Sendable {
             let directory = environment["CLAUDE_CONFIG_DIR"].flatMap(Self.absoluteDirectory)
             let configuration = (directory ?? home).appendingPathComponent(".claude.json")
             let document = try SettingsDocument(at: configuration, client: self)
-            guard try !matchesRegistration(document.servers[Self.name], bridge: bridge) else { return }
+            guard try !matchesRegistration(document.servers[MCPConfiguration.name], bridge: bridge) else { return }
             let cli = try executable(named: "claude", home: home, environment: environment)
-            _ = try run(cli, arguments: ["mcp", "add", "--transport", "stdio", "--scope", "user", Self.name,
-                                         "--", bridge.path] + Self.bridgeArguments, environment: environment)
+            _ = try run(cli, arguments: ["mcp", "add", "--transport", "stdio", "--scope", "user", MCPConfiguration.name,
+                                         "--", bridge.path] + MCPConfiguration.arguments, environment: environment)
         case .codex:
             let cli = try executable(named: "codex", home: home, environment: environment)
             let output = try run(cli, arguments: ["mcp", "list", "--json"], environment: environment, capture: true)
             guard let entries = try? JSONSerialization.jsonObject(with: output) as? [[String: Any]] else {
                 throw RegistrationError.unreadableSettings(self)
             }
-            if let existing = entries.first(where: { ($0["name"] as? String) == Self.name }) {
+            if let existing = entries.first(where: { ($0["name"] as? String) == MCPConfiguration.name }) {
                 guard try matchesRegistration(existing["transport"] ?? existing, bridge: bridge) else {
                     throw RegistrationError.conflictingEntry(self)
                 }
                 return
             }
-            _ = try run(cli, arguments: ["mcp", "add", Self.name, "--", bridge.path] + Self.bridgeArguments,
+            _ = try run(cli, arguments: ["mcp", "add", MCPConfiguration.name, "--", bridge.path] + MCPConfiguration.arguments,
                         environment: environment)
         case .geminiCLI:
             let directory = environment["GEMINI_CLI_HOME"].flatMap(Self.absoluteDirectory) ?? home
             let configuration = directory.appendingPathComponent(".gemini/settings.json")
             let document = try SettingsDocument(at: configuration, client: self)
-            guard try !matchesRegistration(document.servers[Self.name], bridge: bridge) else { return }
+            guard try !matchesRegistration(document.servers[MCPConfiguration.name], bridge: bridge) else { return }
             if let cli = try? executable(named: "gemini", home: home, environment: environment) {
-                _ = try run(cli, arguments: ["mcp", "add", "--transport", "stdio", "--scope", "user", Self.name,
-                                             bridge.path, "--"] + Self.bridgeArguments, environment: environment)
+                _ = try run(cli, arguments: ["mcp", "add", "--transport", "stdio", "--scope", "user", MCPConfiguration.name,
+                                             bridge.path, "--"] + MCPConfiguration.arguments, environment: environment)
             } else {
                 try writeJSONEntry(in: configuration, bridge: bridge)
             }
@@ -66,7 +95,7 @@ enum MCPClient: String, CaseIterable, Identifiable, Sendable {
               config["type"] == nil || (config["type"] as? String) == "stdio",
               let command = config["command"] as? String, command.hasPrefix("/"),
               URL(fileURLWithPath: command).standardizedFileURL == bridge.standardizedFileURL,
-              (config["args"] as? [String]) == Self.bridgeArguments else {
+              (config["args"] as? [String]) == MCPConfiguration.arguments else {
             throw RegistrationError.conflictingEntry(self)
         }
         return true
@@ -75,8 +104,8 @@ enum MCPClient: String, CaseIterable, Identifiable, Sendable {
     private func writeJSONEntry(in configuration: URL, bridge: URL) throws {
         let destination = configuration.resolvingSymlinksInPath()
         var document = try SettingsDocument(at: destination, client: self)
-        guard try !matchesRegistration(document.servers[Self.name], bridge: bridge) else { return }
-        document.servers[Self.name] = ["command": bridge.path, "args": Self.bridgeArguments]
+        guard try !matchesRegistration(document.servers[MCPConfiguration.name], bridge: bridge) else { return }
+        document.servers[MCPConfiguration.name] = MCPConfiguration(executable: bridge).entry
         try document.save(to: destination, client: self)
     }
 

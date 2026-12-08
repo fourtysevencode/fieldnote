@@ -78,6 +78,21 @@ struct LibrarySnapshot: Sendable {
 enum LibraryStorage {
     static let foldersFilename = "Folders.json"
     static let settingsFilename = "Settings.json"
+    private static let migrationMarker = ".migrated-from-application-support"
+
+    static func startupSettings(root: URL, legacy: URL?) throws -> LibrarySettings? {
+        if let current = try readSettings(in: root) { return current }
+        guard let legacy, !FileManager.default.fileExists(atPath: root.appendingPathComponent(migrationMarker).path) else {
+            return nil
+        }
+        return try readSettings(in: legacy)
+    }
+
+    private static func readSettings(in library: URL) throws -> LibrarySettings? {
+        let file = library.appendingPathComponent(settingsFilename)
+        do { return try JSONDecoder().decode(LibrarySettings.self, from: Data(contentsOf: file)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
 
     static func load(root: URL, legacy: URL?) throws -> LibrarySnapshot {
         if let legacy { try migrate(from: legacy, to: root) }
@@ -86,7 +101,6 @@ enum LibraryStorage {
         try files.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
         let entries = try noteFiles(in: notesDirectory)
         let serversFile = root.appendingPathComponent(foldersFilename)
-        let settingsFile = root.appendingPathComponent(settingsFilename)
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -114,16 +128,14 @@ enum LibraryStorage {
                 snapshot.warning = "A note could not be read. Its original file is still in the library."
             }
         }
-        if files.fileExists(atPath: settingsFile.path) {
-            do { snapshot.settings = try decoder.decode(LibrarySettings.self, from: Data(contentsOf: settingsFile)) }
-            catch { snapshot.warning = snapshot.warning ?? "Settings could not be read. Default settings will be used." }
-        }
+        do { snapshot.settings = try readSettings(in: root) }
+        catch { snapshot.warning = snapshot.warning ?? "Settings could not be read. Default settings will be used." }
         return snapshot
     }
 
     static func migrate(from legacy: URL, to root: URL) throws {
         let files = FileManager.default
-        let marker = root.appendingPathComponent(".migrated-from-application-support")
+        let marker = root.appendingPathComponent(migrationMarker)
         guard legacy.standardizedFileURL != root.standardizedFileURL,
               files.fileExists(atPath: legacy.path), !files.fileExists(atPath: marker.path) else { return }
 
