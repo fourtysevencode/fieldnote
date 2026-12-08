@@ -1,0 +1,127 @@
+import Foundation
+
+struct LibrarySettings: Codable, Equatable, Sendable {
+    var theme: String?
+    var blackAccent: String?
+    var fontSize: Int?
+    var sort: String?
+    var mode: String?
+    var lastNote: UUID?
+    var windowFrame: String?
+    var mcpEnabled: Bool?
+}
+
+struct LibrarySnapshot: Sendable {
+    var folders: [Folder]
+    var notes: [(record: NoteRecord, excerpt: String)]
+    var settings: LibrarySettings?
+    var warning: String?
+}
+
+enum LibraryStorage {
+    static let foldersFilename = "Folders.json"
+    static let settingsFilename = "Settings.json"
+
+    static func load(root: URL, legacy: URL?) throws -> LibrarySnapshot {
+        if let legacy { try migrate(from: legacy, to: root) }
+        let files = FileManager.default
+        let notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
+        try files.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
+        let entries = try noteFiles(in: notesDirectory)
+        let serversFile = root.appendingPathComponent(foldersFilename)
+        let settingsFile = root.appendingPathComponent(settingsFilename)
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var snapshot = LibrarySnapshot(folders: [], notes: [])
+
+        if files.fileExists(atPath: serversFile.path) {
+            do { snapshot.folders = try decoder.decode([Folder].self, from: Data(contentsOf: serversFile)) }
+            catch { snapshot.warning = "Servers could not be loaded. \(error.localizedDescription)" }
+        } else if entries.isEmpty {
+            let starter = StarterLibrary.make()
+            for record in starter.records {
+                let url = notesDirectory.appendingPathComponent(record.id.uuidString + ".json")
+                try encoder.encode(record).write(to: url, options: [.atomic])
+            }
+            try encoder.encode(starter.folders).write(to: serversFile, options: [.atomic])
+            snapshot.folders = starter.folders
+            snapshot.notes = starter.records.map { ($0, Note.snippet($0.body)) }
+        }
+
+        for entry in entries {
+            do {
+                let record = try decoder.decode(NoteRecord.self, from: Data(contentsOf: entry))
+                snapshot.notes.append((record, Note.snippet(record.body)))
+            } catch {
+                snapshot.warning = "A note could not be read. Its original file is still in the library."
+            }
+        }
+        if files.fileExists(atPath: settingsFile.path) {
+            do { snapshot.settings = try decoder.decode(LibrarySettings.self, from: Data(contentsOf: settingsFile)) }
+            catch { snapshot.warning = snapshot.warning ?? "Settings could not be read. Default settings will be used." }
+        }
+        return snapshot
+    }
+
+    static func migrate(from legacy: URL, to root: URL) throws {
+        let files = FileManager.default
+        let marker = root.appendingPathComponent(".migrated-from-application-support")
+        guard legacy.standardizedFileURL != root.standardizedFileURL,
+              files.fileExists(atPath: legacy.path), !files.fileExists(atPath: marker.path) else { return }
+
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let oldNotes = legacy.appendingPathComponent("Notes", isDirectory: true)
+        let newNotes = root.appendingPathComponent("Notes", isDirectory: true)
+        let oldServers = legacy.appendingPathComponent(foldersFilename)
+        let newServers = root.appendingPathComponent(foldersFilename)
+
+        if files.fileExists(atPath: oldServers.path) {
+            if files.fileExists(atPath: newServers.path) {
+                let decoder = JSONDecoder()
+                let previous = try decoder.decode([Folder].self, from: Data(contentsOf: oldServers))
+                var current = try decoder.decode([Folder].self, from: Data(contentsOf: newServers))
+                let currentIDs = Set(current.map(\.id))
+                var names = Set(current.map { Note.normalized($0.name) })
+                for var imported in previous where !currentIDs.contains(imported.id) {
+                    let name = imported.name
+                    var suffix = 2
+                    while !names.insert(Note.normalized(imported.name)).inserted {
+                        imported.name = "\(name) (\(suffix))"
+                        suffix += 1
+                    }
+                    current.append(imported)
+                }
+                try JSONEncoder().encode(current).write(to: newServers, options: [.atomic])
+            } else {
+                try copyIfMissing(from: oldServers, to: newServers)
+            }
+        }
+
+        if files.fileExists(atPath: oldNotes.path) {
+            try files.createDirectory(at: newNotes, withIntermediateDirectories: true)
+            for source in try noteFiles(in: oldNotes) {
+                let destination = newNotes.appendingPathComponent(source.lastPathComponent)
+                try copyIfMissing(from: source, to: destination)
+            }
+        }
+        try copyIfMissing(from: legacy.appendingPathComponent(settingsFilename), to: root.appendingPathComponent(settingsFilename))
+        try Data().write(to: marker, options: [.atomic])
+    }
+
+    private static func noteFiles(in directory: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                    options: [.skipsHiddenFiles])
+            .filter { $0.pathExtension == "json" }
+    }
+
+    private static func copyIfMissing(from source: URL, to destination: URL) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: source.path), !files.fileExists(atPath: destination.path) else { return }
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".migration-" + UUID().uuidString)
+        defer { try? files.removeItem(at: temporary) }
+        try files.copyItem(at: source, to: temporary)
+        do { try files.moveItem(at: temporary, to: destination) }
+        catch let error as CocoaError where error.code == .fileWriteFileExists { return }
+    }
+}
