@@ -1,0 +1,25 @@
+# Connect Fieldnote to an MCP client
+
+## Online MCP
+
+1. Open **Fieldnote → Settings → Online MCP** and choose an access level.
+   - **Read Only** is the default. Select the channels the client can list, search, and read.
+   - **Full Access** covers the entire Fieldnote library, including Trash and newly created channels. The client can read, search, create, edit, move, tag, pin, trash, and restore channels. It can list, create, rename, and change icons for Fieldnote servers. Removing a channel through MCP moves it to Trash.
+2. Choose **Temporary Cloudflare Link** or **Your HTTPS Proxy**. The temporary link requires [cloudflared](https://developers.cloudflare.com/tunnel/downloads/). The proxy option uses an HTTPS endpoint you control.
+3. Click **Start Online MCP**. For Full Access, confirm with **Start Full Access**.
+4. In your client, add a remote server using **Streamable HTTP**. Copy the HTTPS URL and token into the client, or use **Copy JSON** if your client accepts an `mcpServers` JSON configuration. For clients that ask for a header, set `Authorization` to `Bearer YOUR_TOKEN`. The client must support supplying a custom bearer credential and receiving JSON responses. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+5. Keep Fieldnote open while using the connection. **Stop Sharing**, closing the Fieldnote window, or quitting the app revokes the token. Starting a new session generates a fresh token. To switch access levels, stop the current session first.
+
+Anyone holding a Full Access token can read and change the library while the session runs. Keep the token private and connect only clients you trust. Stopping the session ends future access. Changes already made remain saved.
+
+### Use your own HTTPS proxy
+
+Enter your public HTTPS endpoint in Fieldnote. Forward that endpoint to `http://127.0.0.1:41789/mcp` on the Mac running Fieldnote, or use the local port you selected. Preserve the `Authorization` header and forward uncompressed JSON with a `Content-Length`. Keep the upstream listener on loopback. Online requests are limited to 128 KiB of JSON per request, so use smaller edits for large notes.
+
+### Try a write
+
+Ask the connected client to create a channel called `# MCP test` with one line of Markdown, then ask it to edit that line. For an existing channel, the client calls `fieldnote_read_channel` and uses the returned `revision` as `expected_revision` when editing, trashing, or restoring. If the revision changed, read the item again before retrying. Server updates use the revision from `fieldnote_list_servers`.
+
+## Local MCP
+
+On the same Mac, turn on **Local MCP** in Fieldnote Settings. Use **Add to an Agent** for a supported client or **Manual Setup** for a local stdio configuration. Keep Fieldnote open while working. The executable path should point to the installed app if you want client registration to survive updates.

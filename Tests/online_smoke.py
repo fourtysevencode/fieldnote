@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the online read-only endpoint with disposable notes."""
+"""Check both Online MCP access modes with disposable notes."""
 
 import json
 from pathlib import Path
@@ -65,7 +65,7 @@ def request(url, token=None, message=None, headers=None):
         return error.code, None
 
 
-def verify(connection, url):
+def verify(connection, url, full_access):
     token = connection["token"]
 
     def rpc(method, params=None):
@@ -88,16 +88,25 @@ def verify(connection, url):
 
     status, result = rpc("tools/list")
     assert status == 200
-    assert {tool["name"] for tool in result["result"]["tools"]} == {
-        "fieldnote_list_channels", "fieldnote_search_channels", "fieldnote_read_channel"
-    }
+    names = {entry["name"].removeprefix("fieldnote_") for entry in result["result"]["tools"]}
+    read_tools = {"list_channels", "search_channels", "read_channel"}
+    if full_access:
+        assert names == read_tools | {
+            "create_channel", "update_channel", "trash_channel", "restore_channel",
+            "list_servers", "create_server", "update_server"
+        }
+        verify_full_access(connection, tool)
+        return
+    assert names == read_tools
     listing = tool("list_channels", {"include_trashed": True})["structuredContent"]["channels"]
     assert [channel["id"] for channel in listing] == [connection["shared"]]
     assert not tool("search_channels", {"query": "Private fixture."})["structuredContent"]["channels"]
     assert tool("read_channel", {"channel_id": connection["shared"]})["structuredContent"]["channel"]["markdown"] == "Read-only online fixture."
     assert tool("read_channel", {"channel_id": connection["unshared"]})["isError"]
     assert tool("read_channel", {"channel_id": connection["trashed"]})["isError"]
-    assert tool("create_channel", {"title": "Unauthorized write"})["isError"]
+    for name in ("create_channel", "update_channel", "trash_channel", "restore_channel",
+                 "list_servers", "create_server", "update_server"):
+        assert tool(name)["isError"]
     shared_uri = f"fieldnote://channels/{connection['shared']}.md"
     status, result = rpc("resources/list")
     assert status == 200
@@ -110,6 +119,37 @@ def verify(connection, url):
         assert status == 200 and result["error"]["code"] == -32002
 
 
+def verify_full_access(connection, tool):
+    def call(name, fields=None):
+        result = tool(name, fields)
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    listing = call("list_channels", {"include_trashed": True})["channels"]
+    assert {entry["id"] for entry in listing} == {connection[k] for k in ("shared", "unshared", "trashed")}
+    unshared = call("read_channel", {"channel_id": connection["unshared"]})["channel"]
+    assert unshared["markdown"] == "Private fixture."
+    trashed = call("read_channel", {"channel_id": connection["trashed"]})["channel"]
+    assert call("restore_channel", {"channel_id": trashed["id"], "expected_revision": trashed["revision"]})
+
+    server = call("create_server", {"name": "Fixture server"})["server"]
+    server = call("update_server", {"server_id": server["id"], "expected_revision": server["revision"],
+                                    "name": "Updated fixture server"})["server"]
+    assert call("list_servers")["servers"] == [server]
+
+    note = call("create_channel", {"title": "Fixture", "markdown": "Before"})["channel"]
+    update = {"channel_id": note["id"], "expected_revision": note["revision"], "find": "Before",
+              "replace": "After", "server_id": server["id"], "tags": ["fixture"], "pinned": True}
+    saved = call("update_channel", update)["channel"]
+    assert saved["server_id"] == server["id"] and saved["tags"] == ["fixture"] and saved["pinned"]
+    assert tool("update_channel", update)["isError"]
+    assert call("read_channel", {"channel_id": note["id"]})["channel"]["markdown"] == "After"
+    trashed = call("trash_channel", {"channel_id": saved["id"], "expected_revision": saved["revision"]})["channel"]
+    assert all(entry["id"] != saved["id"] for entry in call("list_channels")["channels"])
+    call("restore_channel", {"channel_id": trashed["id"], "expected_revision": trashed["revision"]})
+    assert call("search_channels", {"query": "After"})["channels"][0]["id"] == saved["id"]
+
+
 def verify_revoked(url, token):
     ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
     try:
@@ -119,21 +159,21 @@ def verify_revoked(url, token):
         pass
 
 
-def run(mode):
+def run(executable, mode, full_access):
     with tempfile.TemporaryDirectory(prefix="fieldnote-online-test-") as path:
         folder = Path(path)
-        executable = compile_harness(folder)
-        process = subprocess.Popen([executable, folder, mode, str(available_port())])
+        process = subprocess.Popen([executable, folder, mode, str(available_port()),
+                                    "full" if full_access else "read-only"])
         try:
             ready = folder / "connection.json"
             wait_for(ready, process, 40)
             connection = json.loads(ready.read_text())
             assert "error" not in connection, connection.get("error")
-            verify(connection, connection["localURL"])
+            verify(connection, connection["localURL"], full_access)
             public_verified = False
             if mode == "quick":
                 try:
-                    verify(connection, connection["url"])
+                    verify(connection, connection["url"], full_access)
                     public_verified = True
                 except urllib.error.URLError as error:
                     if not isinstance(error.reason, socket.gaierror):
@@ -152,10 +192,14 @@ def run(mode):
             except subprocess.TimeoutExpired:
                 process.terminate()
                 process.wait(timeout=5)
-    print("Passed loopback endpoint authentication, read-only tools, channel scope, and revocation.")
+    access_name = "full access" if full_access else "scoped read-only access"
+    print(f"Passed loopback endpoint checks for {access_name}, authentication, and revocation.")
     if public_verified:
         print("Passed the same checks over the public Cloudflare endpoint.")
 
 
 if __name__ == "__main__":
-    run("quick" if "--quick" in sys.argv else "proxy")
+    with tempfile.TemporaryDirectory(prefix="fieldnote-online-harness-") as directory:
+        executable = compile_harness(Path(directory))
+        run(executable, "quick" if "--quick" in sys.argv else "proxy", full_access=False)
+        run(executable, "proxy", full_access=True)

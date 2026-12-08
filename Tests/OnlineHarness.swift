@@ -8,7 +8,10 @@ import AppKit
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
-            let library = Library(root: directory.appendingPathComponent("Library", isDirectory: true))
+            let root = directory.appendingPathComponent("Library", isDirectory: true)
+            try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            try! Data("[]".utf8).write(to: root.appendingPathComponent("Folders.json"))
+            let library = Library(root: root)
             await library.load(migrating: nil)
             precondition(library.isReady)
             let workspace = Workspace(library: library)
@@ -19,9 +22,8 @@ import AppKit
             let route = mode == "quick" ? MCPOnlineRoute.temporaryLink : .ownHTTPS(
                 url: URL(string: "https://fieldnote.example.test/mcp")!, port: UInt16(input[3])!
             )
-            workspace.onlineMCP.start(channels: [shared.id, trashed.id], route: route) { request, ids in
-                FieldnoteMCP.reply(to: request, workspace: workspace, access: .online(ids))
-            }
+            let access: MCPOnlineAccess = input[4] == "full" ? .full : .readOnly([shared.id, trashed.id])
+            workspace.startOnlineMCP(access: access, route: route)
             while workspace.onlineMCP.starting { try? await Task.sleep(for: .milliseconds(100)) }
 
             var state: [String: String]

@@ -2,6 +2,11 @@ import Foundation
 import Observation
 import Security
 
+enum MCPOnlineAccess: Sendable {
+    case readOnly(Set<UUID>)
+    case full
+}
+
 enum MCPOnlineRoute {
     case temporaryLink
     case ownHTTPS(url: URL, port: UInt16)
@@ -21,7 +26,7 @@ struct MCPOnlineConnection {
     let url: URL
     let token: String
     let localPort: UInt16
-    let channelCount: Int
+    let access: MCPOnlineAccess
     let usesOwnProxy: Bool
 
     var localEndpoint: String { "http://127.0.0.1:\(localPort)/mcp" }
@@ -54,8 +59,9 @@ struct MCPOnlineConnection {
         return parts.url
     }
 
-    func start(channels: Set<UUID>, route: MCPOnlineRoute, reply: @escaping (Data, Set<UUID>) -> Data?) {
-        guard generation == nil, !channels.isEmpty else { return }
+    func start(access: MCPOnlineAccess, route: MCPOnlineRoute, reply: @escaping (Data, MCPOnlineAccess) -> Data?) {
+        guard generation == nil else { return }
+        if case .readOnly(let channels) = access, channels.isEmpty { return }
         error = nil
         let token: String
         do { token = try Self.makeToken() }
@@ -68,7 +74,7 @@ struct MCPOnlineConnection {
                 onReady: { [weak self] port in
                     Task { @MainActor in
                         guard let self, self.generation == generation else { return }
-                        self.didListen(port: port, token: token, route: route, channels: channels, generation: generation)
+                        self.didListen(port: port, token: token, route: route, access: access, generation: generation)
                     }
                 },
                 onFailure: { [weak self] message in
@@ -77,7 +83,7 @@ struct MCPOnlineConnection {
                 onMessage: { [weak self] data, respond in
                     Task { @MainActor in
                         guard let self, self.generation == generation, self.connection != nil else { respond(nil); return }
-                        respond(reply(data, channels))
+                        respond(reply(data, access))
                     }
                 }
             )
@@ -106,15 +112,15 @@ struct MCPOnlineConnection {
         tunnel = nil
     }
 
-    private func didListen(port: UInt16, token: String, route: MCPOnlineRoute, channels: Set<UUID>, generation: UUID) {
+    private func didListen(port: UInt16, token: String, route: MCPOnlineRoute, access: MCPOnlineAccess, generation: UUID) {
         switch route {
         case .ownHTTPS(let url, _):
-            ready(url: url, port: port, token: token, count: channels.count, usesOwnProxy: true)
+            ready(url: url, port: port, token: token, access: access, usesOwnProxy: true)
         case .temporaryLink:
             do {
                 let tunnel = try MCPQuickTunnel(port: port, onURL: { [weak self] url in
                     guard let self, self.generation == generation else { return }
-                    self.ready(url: url, port: port, token: token, count: channels.count, usesOwnProxy: false)
+                    self.ready(url: url, port: port, token: token, access: access, usesOwnProxy: false)
                 }, onTermination: { [weak self] in
                     self?.fail("The Cloudflare tunnel ended. Start a new link or use your own HTTPS proxy.", generation: generation)
                 })
@@ -125,9 +131,9 @@ struct MCPOnlineConnection {
         }
     }
 
-    private func ready(url: URL, port: UInt16, token: String, count: Int, usesOwnProxy: Bool) {
+    private func ready(url: URL, port: UInt16, token: String, access: MCPOnlineAccess, usesOwnProxy: Bool) {
         connection = MCPOnlineConnection(url: url, token: token, localPort: port,
-                                         channelCount: count, usesOwnProxy: usesOwnProxy)
+                                         access: access, usesOwnProxy: usesOwnProxy)
         starting = false
         timeout?.cancel()
         timeout = nil

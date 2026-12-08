@@ -12,17 +12,17 @@ enum FieldnoteMCP {
 
     enum Access {
         case local
-        case online(Set<UUID>)
+        case online(MCPOnlineAccess)
 
-        var isOnline: Bool {
-            if case .online = self { return true }
+        var isReadOnly: Bool {
+            if case .online(.readOnly) = self { return true }
             return false
         }
 
         func allows(_ note: Note) -> Bool {
             switch self {
-            case .local: true
-            case .online(let channels): !note.trashed && channels.contains(note.id)
+            case .local, .online(.full): true
+            case .online(.readOnly(let channels)): !note.trashed && channels.contains(note.id)
             }
         }
     }
@@ -65,14 +65,14 @@ enum FieldnoteMCP {
                 "capabilities": ["tools": Object(), "resources": Object()],
                 "serverInfo": ["name": "fieldnote", "title": "Fieldnote",
                                "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"],
-                "instructions": access.isOnline
+                "instructions": access.isReadOnly
                     ? "Fieldnote Online provides read-only access to the channels shared by the library owner."
                     : "Fieldnote channels are Markdown documents. Read a channel to get its revision before editing. A server groups related channels."
             ]
         case "ping":
             return [:]
         case "tools/list":
-            return ["tools": Tool.allCases.filter { !access.isOnline || $0.availableOnline }.map(\.declaration)]
+            return ["tools": Tool.allCases.filter { !access.isReadOnly || $0.availableReadOnly }.map(\.declaration)]
         case "tools/call":
             guard let name = parameters["name"] as? String, let tool = Tool(rawValue: name) else {
                 throw ProtocolError(-32602, "Unknown Fieldnote tool")
@@ -83,8 +83,8 @@ enum FieldnoteMCP {
             }
             do {
                 try ensureLibrary(workspace.library)
-                guard !access.isOnline || tool.availableOnline else {
-                    throw ToolProblem("This tool is available through Local MCP.")
+                guard !access.isReadOnly || tool.availableReadOnly else {
+                    throw ToolProblem("This tool requires Full Access or Local MCP.")
                 }
                 let arguments = try Arguments(values, tool: tool)
                 return toolResult(try call(tool, arguments: arguments, workspace: workspace, access: access))
@@ -164,7 +164,7 @@ enum FieldnoteMCP {
         let terms = Note.normalized(query).split(whereSeparator: \.isWhitespace)
             .map(String.init).filter { $0 != "#" }
         let server: UUID?
-        if access.isOnline {
+        if access.isReadOnly {
             if let value = try arguments.string("server_id", maxBytes: 36), !value.isEmpty {
                 server = try arguments.requiredUUID("server_id")
             } else {
@@ -536,7 +536,7 @@ enum FieldnoteMCP {
         case createServer = "fieldnote_create_server"
         case updateServer = "fieldnote_update_server"
 
-        var availableOnline: Bool {
+        var availableReadOnly: Bool {
             switch self {
             case .listChannels, .searchChannels, .readChannel: true
             default: false

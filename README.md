@@ -43,12 +43,7 @@ The registration formats follow the client documentation. [Claude Code](https://
 
 ## Online MCP
 
-In **Settings → Online MCP**, select channels and start a session. Online access is read-only and uses a private bearer token.
-
-- **Temporary Cloudflare Link** creates a session URL with [cloudflared](https://developers.cloudflare.com/tunnel/downloads/). Fieldnote stays open on this Mac while the link is active. Cloudflare forwards traffic for temporary sessions. A new URL may take a moment to become reachable. [Quick Tunnel limits](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
-- **Your HTTPS Proxy** uses a URL you control. Forward the remote endpoint to `http://127.0.0.1:41789/mcp` on this Mac, or use the local port you select. Preserve the Authorization header and send a JSON request with a Content-Length.
-
-In a client that supports **Streamable HTTP** and custom bearer credentials, use the displayed URL and token or copy the JSON connection. The client can read only selected channels and can process the text it reads. Clicking **Stop Sharing**, closing the Fieldnote window, or quitting the app revokes the token. Each new session uses a new token.
+In **Settings → Online MCP**, start a **Read Only** session for selected channels or confirm **Full Access** to let a remote client read and manage channels and servers across your entire Fieldnote library. Both modes support a temporary Cloudflare link or your own HTTPS proxy. **Stop Sharing** revokes the session token. See the [MCP setup guide](MCP.md) for client configuration and examples.
 
 ## Build from source
 
@@ -62,3 +57,5 @@ open build/Fieldnote.app
 Set `FIELDNOTE_ARCH=universal` for both Apple silicon and Intel slices. Set `FIELDNOTE_SDK` to override the selected SDK. Run `python3 Tests/smoke.py` to check upgrades, library migration, and local MCP. Run `python3 Tests/online_smoke.py` after building to check Online MCP with disposable notes. Pass `--quick` to test a temporary Cloudflare link.
 
 Fieldnote uses SwiftUI and AppKit for the interface, WebKit for Markdown preview, and [cmark-gfm](https://github.com/github/cmark-gfm) for Markdown parsing. The vendored parser’s version and license are in `Vendor/cmark-gfm`. The interface was built with the [macOS design skill](https://github.com/ceorkm/macos-design-skill).
+
+Fieldnote was vibe-coded with GPT‑6.2 Sol as my first end-to-end vibe coding experiment.

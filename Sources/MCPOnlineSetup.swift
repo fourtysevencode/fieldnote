@@ -12,6 +12,8 @@ struct MCPOnlineSetup: View {
     @Bindable var workspace: Workspace
     let palette: Palette
     @ViewState private var method = ConnectionMethod.temporary
+    @ViewState private var fullAccess = false
+    @ViewState private var confirmingFullAccess = false
     @ViewState private var selection = Set<UUID>()
     @ViewState private var proxyURL = ""
     @ViewState private var proxyPort = "41789"
@@ -36,6 +38,15 @@ struct MCPOnlineSetup: View {
             }
         }
         .font(.system(size: 13))
+        .alert("Start a Full Access session?", isPresented: $confirmingFullAccess) {
+            Button("Cancel", role: .cancel) {}
+            Button("Start Full Access", role: .destructive) {
+                start(.full)
+                fullAccess = false
+            }
+        } message: {
+            Text("Anyone with the session token can read your entire Fieldnote library, including Trash, and create, edit, move, trash, or restore channels. Share this token only with a client you trust.")
+        }
     }
 
     private var setup: some View {
@@ -43,7 +54,15 @@ struct MCPOnlineSetup: View {
             $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
         }
         return VStack(alignment: .leading, spacing: 11) {
-            Text("Give a remote chatbot read-only access to the channels you select.")
+            Picker("Access", selection: $fullAccess) {
+                Text("Read Only").tag(false)
+                Text("Full Access").tag(true)
+            }
+            .pickerStyle(.segmented)
+
+            Text(fullAccess
+                 ? "Read and change the entire Fieldnote library, including channels in Trash."
+                 : "Read the channels you select.")
                 .foregroundStyle(palette.muted)
             Picker("HTTPS connection", selection: $method) {
                 ForEach(ConnectionMethod.allCases) { Text($0.rawValue).tag($0) }
@@ -63,6 +82,19 @@ struct MCPOnlineSetup: View {
                     .foregroundStyle(palette.muted)
             }
 
+            if !fullAccess { channelPicker(notes) }
+
+            Button("Start Online MCP") {
+                if fullAccess { confirmingFullAccess = true }
+                else { start(.readOnly(selection)) }
+            }
+            .disabled(!workspace.library.isReady || route == nil ||
+                      (!fullAccess && selection.isDisjoint(with: notes.map(\.id))))
+        }
+    }
+
+    private func channelPicker(_ notes: [Note]) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
             Text("Channels to share").font(.system(size: 12, weight: .semibold))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -84,13 +116,13 @@ struct MCPOnlineSetup: View {
             .frame(height: 150)
             .background(palette.list, in: RoundedRectangle(cornerRadius: 6))
 
-            Button("Start Online MCP") {
-                guard let route else { return }
-                feedback = ""
-                workspace.startOnlineMCP(channels: selection, route: route)
-            }
-            .disabled(selection.isDisjoint(with: notes.map(\.id)) || route == nil)
         }
+    }
+
+    private func start(_ access: MCPOnlineAccess) {
+        guard let route else { return }
+        feedback = ""
+        workspace.startOnlineMCP(access: access, route: route)
     }
 
     private var route: MCPOnlineRoute? {
@@ -105,7 +137,7 @@ struct MCPOnlineSetup: View {
 
     private func active(_ connection: MCPOnlineConnection) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Sharing \(connection.channelCount) \(connection.channelCount == 1 ? "channel" : "channels") as read-only", systemImage: "dot.radiowaves.left.and.right")
+            Label(sharingStatus(connection.access), systemImage: "dot.radiowaves.left.and.right")
                 .fontWeight(.semibold)
                 .foregroundStyle(palette.accent)
             Text("In your chatbot, choose Streamable HTTP and use this URL with the bearer token.")
@@ -134,6 +166,14 @@ struct MCPOnlineSetup: View {
             Text(feedback.isEmpty ? "Keep the token private. Stopping the session revokes it." : feedback)
                 .font(.system(size: 11.5))
                 .foregroundStyle(feedback.isEmpty ? palette.muted : palette.accent)
+        }
+    }
+
+    private func sharingStatus(_ access: MCPOnlineAccess) -> String {
+        switch access {
+        case .full: "Full Access to the entire library"
+        case .readOnly(let channels):
+            "Sharing \(channels.count) \(channels.count == 1 ? "channel" : "channels") as read-only"
         }
     }
 

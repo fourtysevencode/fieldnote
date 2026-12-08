@@ -235,12 +235,16 @@ enum Confirmation: String, Identifiable {
         mcpState = .stopped
     }
 
-    func startOnlineMCP(channels: Set<UUID>, route: MCPOnlineRoute) {
+    func startOnlineMCP(access: MCPOnlineAccess, route: MCPOnlineRoute) {
         guard library.isReady else { return }
-        let available = library.notes(in: .all).map(\.id)
-        onlineMCP.start(channels: channels.intersection(available), route: route) { [weak self] request, shared in
+        var sessionAccess = access
+        if case .readOnly(let channels) = access {
+            let available = library.notes(in: .all).map(\.id)
+            sessionAccess = .readOnly(channels.intersection(available))
+        }
+        onlineMCP.start(access: sessionAccess, route: route) { [weak self] request, grantedAccess in
             guard let self else { return nil }
-            return FieldnoteMCP.reply(to: request, workspace: self, access: .online(shared))
+            return FieldnoteMCP.reply(to: request, workspace: self, access: .online(grantedAccess))
         }
     }
 
