@@ -73,6 +73,7 @@ enum Confirmation: String, Identifiable {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var restoringSettings = false
     @ObservationIgnored private var windowFrame: String?
+    let onlineMCP = MCPOnlineSession()
     @ObservationIgnored private lazy var mcpTransport = MCPTransport()
     @ObservationIgnored private var mcpStartTask: Task<Void, Never>?
     private(set) var mcpEnabled = false
@@ -232,6 +233,15 @@ enum Confirmation: String, Identifiable {
         mcpStartTask = nil
         if mcpState == .running { mcpTransport.stop() }
         mcpState = .stopped
+    }
+
+    func startOnlineMCP(channels: Set<UUID>, route: MCPOnlineRoute) {
+        guard library.isReady else { return }
+        let available = library.notes(in: .all).map(\.id)
+        onlineMCP.start(channels: channels.intersection(available), route: route) { [weak self] request, shared in
+            guard let self else { return nil }
+            return FieldnoteMCP.reply(to: request, workspace: self, access: .online(shared))
+        }
     }
 
     func registerMCP(_ client: MCPClient) {
@@ -672,6 +682,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func windowWillClose(_ notification: Notification) {
+        workspace.onlineMCP.stop()
         if let window { workspace.storeWindowFrame(window) }
         workspace.library.flush()
     }
@@ -698,7 +709,10 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
-    func applicationWillTerminate(_ notification: Notification) { workspace.stopMCP() }
+    func applicationWillTerminate(_ notification: Notification) {
+        workspace.onlineMCP.stop()
+        workspace.stopMCP()
+    }
 
     @objc private func invoke(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? MenuAction, action.enabled() else { return }

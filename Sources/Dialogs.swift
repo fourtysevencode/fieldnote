@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct WorkspaceDialog: View {
+    private enum MCPPanel { case manual, online }
+
     @Bindable var workspace: Workspace
     let palette: Palette
     let sheet: WorkspaceSheet
@@ -8,7 +10,7 @@ struct WorkspaceDialog: View {
     @ViewState private var text = ""
     @ViewState private var destination = ""
     @ViewState private var serverIcon = "folder.fill"
-    @ViewState private var showingManualSetup = false
+    @ViewState private var mcpPanel: MCPPanel?
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -20,7 +22,9 @@ struct WorkspaceDialog: View {
             switch sheet {
             case .shortcuts: shortcuts
             case .settings:
-                if showingManualSetup, let executable = Bundle.main.executableURL {
+                if mcpPanel == .online {
+                    MCPOnlineSetup(workspace: workspace, palette: palette)
+                } else if mcpPanel == .manual, let executable = Bundle.main.executableURL {
                     MCPManualSetup(configuration: MCPConfiguration(executable: executable), palette: palette)
                 } else {
                     settings
@@ -50,8 +54,8 @@ struct WorkspaceDialog: View {
 
             HStack {
                 Spacer()
-                if showingManualSetup {
-                    Button("Back to Settings") { showingManualSetup = false }.keyboardShortcut(.defaultAction)
+                if mcpPanel != nil {
+                    Button("Back to Settings") { mcpPanel = nil }.keyboardShortcut(.defaultAction)
                 } else if sheet == .shortcuts || sheet == .settings {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 } else {
@@ -63,7 +67,7 @@ struct WorkspaceDialog: View {
             }
         }
         .padding(24)
-        .frame(width: showingManualSetup ? 560 : (sheet == .shortcuts ? 535 : (sheet == .settings ? 454 : 384)))
+        .frame(width: mcpPanel != nil ? 560 : (sheet == .shortcuts ? 535 : (sheet == .settings ? 454 : 384)))
         .foregroundStyle(palette.ink)
         .onAppear {
             switch sheet {
@@ -80,7 +84,7 @@ struct WorkspaceDialog: View {
             }
         }
         .onExitCommand {
-            if showingManualSetup { showingManualSetup = false }
+            if mcpPanel != nil { mcpPanel = nil }
             else { dismiss() }
         }
     }
@@ -88,7 +92,12 @@ struct WorkspaceDialog: View {
     private var title: String {
         switch sheet {
         case .shortcuts: "Keyboard Shortcuts"
-        case .settings: showingManualSetup ? "Manual MCP Setup" : "Settings"
+        case .settings:
+            switch mcpPanel {
+            case .manual: "Manual MCP Setup"
+            case .online: "Online MCP"
+            case nil: "Settings"
+            }
         case .folder: workspace.folderBeingEdited == nil ? "New Server" : "Server Settings"
         case .tags: "Edit Tags"
         case .move: "Move Channel"
@@ -133,8 +142,9 @@ struct WorkspaceDialog: View {
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 9) {
-                Button("Manual Setup…") { showingManualSetup = true }
+                Button("Manual Setup…") { mcpPanel = .manual }
                     .disabled(Bundle.main.executableURL == nil)
+                Button("Online MCP…") { mcpPanel = .online }
                 if workspace.mcpState == .running {
                     Menu("Add to an Agent…") {
                         ForEach(MCPClient.allCases) { client in

@@ -4,13 +4,30 @@ import Foundation
 
 enum FieldnoteMCP {
     private typealias Object = [String: Any]
-    private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let resourcePrefix = "fieldnote://channels/"
     private static let markdownLimit = 768 * 1024
     private static let pageLimit = 100
     private static let readLimit = 16_000
 
-    static func reply(to data: Data, workspace: Workspace) -> Data? {
+    enum Access {
+        case local
+        case online(Set<UUID>)
+
+        var isOnline: Bool {
+            if case .online = self { return true }
+            return false
+        }
+
+        func allows(_ note: Note) -> Bool {
+            switch self {
+            case .local: true
+            case .online(let channels): !note.trashed && channels.contains(note.id)
+            }
+        }
+    }
+
+    static func reply(to data: Data, workspace: Workspace, access: Access = .local) -> Data? {
         let message: Any
         do { message = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) }
         catch { return errorReply(id: NSNull(), code: -32700, message: "Parse error") }
@@ -27,7 +44,7 @@ enum FieldnoteMCP {
             return errorReply(id: id, code: -32602, message: "Expected named parameters")
         }
         do {
-            let result = try handle(method, parameters: parameters, workspace: workspace)
+            let result = try handle(method, parameters: parameters, workspace: workspace, access: access)
             return encode(["jsonrpc": "2.0", "id": id, "result": result])
                 ?? errorReply(id: id, code: -32603, message: "Could not encode the response")
         } catch let error as ProtocolError {
@@ -37,7 +54,7 @@ enum FieldnoteMCP {
         }
     }
 
-    private static func handle(_ method: String, parameters: Object, workspace: Workspace) throws -> Object {
+    private static func handle(_ method: String, parameters: Object, workspace: Workspace, access: Access) throws -> Object {
         switch method {
         case "initialize":
             guard let version = parameters["protocolVersion"] as? String else {
@@ -48,12 +65,14 @@ enum FieldnoteMCP {
                 "capabilities": ["tools": Object(), "resources": Object()],
                 "serverInfo": ["name": "fieldnote", "title": "Fieldnote",
                                "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"],
-                "instructions": "Fieldnote channels are Markdown documents. Read a channel to get its revision before editing. A server groups related channels."
+                "instructions": access.isOnline
+                    ? "Fieldnote Online provides read-only access to the channels shared by the library owner."
+                    : "Fieldnote channels are Markdown documents. Read a channel to get its revision before editing. A server groups related channels."
             ]
         case "ping":
             return [:]
         case "tools/list":
-            return ["tools": Tool.allCases.map(\.declaration)]
+            return ["tools": Tool.allCases.filter { !access.isOnline || $0.availableOnline }.map(\.declaration)]
         case "tools/call":
             guard let name = parameters["name"] as? String, let tool = Tool(rawValue: name) else {
                 throw ProtocolError(-32602, "Unknown Fieldnote tool")
@@ -64,31 +83,34 @@ enum FieldnoteMCP {
             }
             do {
                 try ensureLibrary(workspace.library)
+                guard !access.isOnline || tool.availableOnline else {
+                    throw ToolProblem("This tool is available through Local MCP.")
+                }
                 let arguments = try Arguments(values, tool: tool)
-                return toolResult(try call(tool, arguments: arguments, workspace: workspace))
+                return toolResult(try call(tool, arguments: arguments, workspace: workspace, access: access))
             } catch let problem as ToolProblem {
                 return ["isError": true, "content": [["type": "text", "text": problem.message]]]
             }
         case "resources/list":
             try ensureResourceLibrary(workspace.library)
-            return try listResources(parameters, library: workspace.library)
+            return try listResources(parameters, library: workspace.library, access: access)
         case "resources/templates/list":
             return ["resourceTemplates": []]
         case "resources/read":
             try ensureResourceLibrary(workspace.library)
-            return try readResource(parameters, library: workspace.library)
+            return try readResource(parameters, library: workspace.library, access: access)
         default:
             throw ProtocolError(-32601, "Method not found")
         }
     }
 
-    private static func call(_ tool: Tool, arguments: Arguments, workspace: Workspace) throws -> Object {
+    private static func call(_ tool: Tool, arguments: Arguments, workspace: Workspace, access: Access) throws -> Object {
         let library = workspace.library
         switch tool {
         case .listChannels, .searchChannels:
-            return try listChannels(arguments, library: library)
+            return try listChannels(arguments, library: library, access: access)
         case .readChannel:
-            let note = try findChannel(arguments, library: library)
+            let note = try findChannel(arguments, library: library, access: access)
             return try readChannel(note, arguments: arguments)
         case .createChannel:
             let title = try channelTitle(arguments.requiredString("title", maxBytes: 1024))
@@ -137,16 +159,25 @@ enum FieldnoteMCP {
         }
     }
 
-    private static func listChannels(_ arguments: Arguments, library: Library) throws -> Object {
+    private static func listChannels(_ arguments: Arguments, library: Library, access: Access) throws -> Object {
         let query = try arguments.string("query", maxBytes: 1024) ?? ""
         let terms = Note.normalized(query).split(whereSeparator: \.isWhitespace)
             .map(String.init).filter { $0 != "#" }
-        let server = try serverID(arguments, library: library)
+        let server: UUID?
+        if access.isOnline {
+            if let value = try arguments.string("server_id", maxBytes: 36), !value.isEmpty {
+                server = try arguments.requiredUUID("server_id")
+            } else {
+                server = nil
+            }
+        } else {
+            server = try serverID(arguments, library: library)
+        }
         let includeTrash = try arguments.boolean("include_trashed")
         let offset = try arguments.integer("offset", default: 0, range: 0...Int.max)
         let limit = try arguments.integer("limit", default: 30, range: 1...pageLimit)
         let matches = orderedNotes(library.notes.filter { note in
-            (includeTrash || !note.trashed) &&
+            access.allows(note) && (includeTrash || !note.trashed) &&
                 (!arguments.has("server_id") || note.folderID == server) &&
                 note.matches(terms)
         })
@@ -254,7 +285,7 @@ enum FieldnoteMCP {
         if !visible.contains(where: { $0.id == note.id }) { workspace.selectedID = visible.first?.id }
     }
 
-    private static func listResources(_ parameters: Object, library: Library) throws -> Object {
+    private static func listResources(_ parameters: Object, library: Library, access: Access) throws -> Object {
         let offset: Int
         if let cursor = parameters["cursor"] {
             guard let value = cursor as? String, let next = Int(value), next >= 0 else {
@@ -262,7 +293,7 @@ enum FieldnoteMCP {
             }
             offset = next
         } else { offset = 0 }
-        let notes = orderedNotes(library.notes.filter { !$0.trashed })
+        let notes = orderedNotes(library.notes.filter { !$0.trashed && access.allows($0) })
         let page = notes.dropFirst(offset).prefix(pageLimit)
         var result: Object = [
             "resources": page.map { note in
@@ -273,12 +304,12 @@ enum FieldnoteMCP {
         return result
     }
 
-    private static func readResource(_ parameters: Object, library: Library) throws -> Object {
+    private static func readResource(_ parameters: Object, library: Library, access: Access) throws -> Object {
         guard let uri = parameters["uri"] as? String, uri.hasPrefix(resourcePrefix), uri.hasSuffix(".md"),
               let id = UUID(uuidString: String(uri.dropFirst(resourcePrefix.count).dropLast(3))) else {
             throw ProtocolError(-32602, "Expected a Fieldnote channel URI")
         }
-        guard let note = library.notes.first(where: { $0.id == id && !$0.trashed }) else {
+        guard let note = library.notes.first(where: { $0.id == id && !$0.trashed && access.allows($0) }) else {
             throw ProtocolError(-32002, "Fieldnote resource does not exist")
         }
         let markdown = note.markdownFile
@@ -288,9 +319,11 @@ enum FieldnoteMCP {
         return ["contents": [["uri": uri, "mimeType": "text/markdown", "text": markdown]]]
     }
 
-    private static func findChannel(_ arguments: Arguments, library: Library) throws -> Note {
+    private static func findChannel(_ arguments: Arguments, library: Library, access: Access = .local) throws -> Note {
         let id = try arguments.requiredUUID("channel_id")
-        guard let note = library.notes.first(where: { $0.id == id }) else { throw ToolProblem("Channel does not exist.") }
+        guard let note = library.notes.first(where: { $0.id == id && access.allows($0) }) else {
+            throw ToolProblem("Channel does not exist.")
+        }
         return note
     }
 
@@ -502,6 +535,13 @@ enum FieldnoteMCP {
         case listServers = "fieldnote_list_servers"
         case createServer = "fieldnote_create_server"
         case updateServer = "fieldnote_update_server"
+
+        var availableOnline: Bool {
+            switch self {
+            case .listChannels, .searchChannels, .readChannel: true
+            default: false
+            }
+        }
 
         private var description: String {
             switch self {

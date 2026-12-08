@@ -269,6 +269,17 @@ struct WorkspaceView: View {
             .accessibilityLabel("Color themes")
             .disabled(!workspace.library.isReady)
 
+            if workspace.onlineMCP.connection != nil {
+                Button { workspace.onlineMCP.stop() } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(ChromeStyle(palette: palette))
+                .help("Online MCP is active. Click to stop sharing.")
+                .accessibilityLabel("Stop Online MCP")
+            }
+
             Button { workspace.sheet = .shortcuts } label: {
                 Image(systemName: "keyboard").font(.system(size: 15))
             }
