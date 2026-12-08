@@ -1,0 +1,24 @@
+# Fieldnote development
+
+Fieldnote is a keyboard-first macOS Markdown notebook built with SwiftUI and AppKit. Notes are displayed as `#` channels and can be grouped into servers. The app targets macOS 14 or later.
+
+## Working directory
+
+- Use `~/Documents/Projects/Fieldnote` for local development on the owner's Mac. The upstream repository is [fourtysevencode/fieldnote](https://github.com/fourtysevencode/fieldnote).
+- `Sources/` contains the app, library, and MCP code. `Resources/` contains the bundle metadata and icon. `Tests/` contains the smoke tests. The Markdown parser is vendored in `Vendor/cmark-gfm/`.
+
+## Build and verify
+
+```sh
+./build.sh
+python3 Tests/smoke.py
+python3 Tests/online_smoke.py
+```
+
+Use the Xcode command-line tools and Python 3. The default build uses the host architecture. Set `FIELDNOTE_ARCH=universal` for a release with Apple silicon and Intel support. Keep generated builds in the ignored `build/` directory. Review the diff before release builds, verify the bundle signature and both architectures, and keep only the latest installed `/Applications/Fieldnote.app` on the owner's Mac after a verified upgrade.
+
+## App behavior to preserve
+
+- Keep Quick Search available with ⌘K, including arrow-key navigation and Return to open a result. Test keyboard focus and dismissal when changing dialogs. Preserve the current fonts, left-side live Markdown preview, and borderless True Black styling. Apply the saved theme before the first window appears.
+- Keep regular builds on the same `~/Documents/Fieldnote` library and settings. Preserve legacy migration and the saved Local MCP preference across upgrades. Run tests with disposable data. The local smoke test uses a test bundle identifier and temporary libraries.
+- Keep Local MCP on the private local transport and retain the manual and client registration flows. Online MCP starts explicitly, shares only selected channels as read-only, excludes Trash, and revokes its session token when stopped. Use synthetic notes when testing remote connections or capturing screenshots. Keep library contents and credentials out of commits and release assets.
