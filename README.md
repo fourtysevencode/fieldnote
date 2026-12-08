@@ -8,6 +8,8 @@ A native, keyboard-first Markdown notebook for macOS. Organize documents into `#
 
 Download [Fieldnote for macOS](https://github.com/fourtysevencode/fieldnote/releases/latest), unzip it, and drag **Fieldnote.app** into Applications. It supports macOS 14 or later on Apple silicon and Intel. The release uses an ad hoc signature. You can also build from source.
 
+Fieldnote checks GitHub in the background shortly after startup and every six hours while it’s open. It asks before downloading and installing a signed update. In Settings, turn off **Automatically check for updates** to opt out, or use **Check for Updates…** to check manually.
+
 ## Use Fieldnote
 
 | Action | Shortcut |
@@ -24,6 +26,8 @@ Download [Fieldnote for macOS](https://github.com/fourtysevencode/fieldnote/rele
 | Keyboard shortcuts | ⌘/ |
 
 Quick Search looks through channel names, Markdown text, and tags. Start a term with `#` to match a channel name or tag. The palette button switches between several themes, including High Contrast and True Black. True Black has six preset accents.
+
+Spaces in channel names become hyphens. In **Live** mode, double-click a rendered block or focus it and press Return to edit its Markdown from the preview pane. The source and preview update as you type. Use `- [ ]` or `- [x]` for clickable checkboxes in lists, table cells, and inline text.
 
 Every regular Fieldnote build opens the same **Documents/Fieldnote** library, including your channels, server icons, and app settings. **File → Show Library in Finder** takes you there. On upgrade, Fieldnote copies your earlier library from Application Support and keeps the original copy. Export a channel as a standard `.md` file to use it in another app.
 

@@ -57,6 +57,6 @@ else
     cp "build/$architecture/Fieldnote" "$app/Contents/MacOS/Fieldnote"
 fi
 cp Resources/Info.plist "$app/Contents/"
-cp Resources/Fieldnote.icns "$vendor/COPYING" "$app/Contents/Resources/"
+cp Resources/Fieldnote.icns Resources/UpdateSigningKey.txt "$vendor/COPYING" "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 printf '\nBuilt %s\n' "$app"

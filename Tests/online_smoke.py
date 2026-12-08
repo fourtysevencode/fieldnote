@@ -2,6 +2,7 @@
 """Check both Online MCP access modes with disposable notes."""
 
 import json
+import os
 from pathlib import Path
 import platform
 import socket
@@ -21,7 +22,9 @@ def compile_harness(folder):
     harness_app = folder / source.name
     harness_app.write_text(source.read_text().replace("@main\nfinal class FieldnoteApp", "final class FieldnoteApp", 1))
     arch = platform.machine()
-    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    sdk = os.environ.get("FIELDNOTE_SDK") or subprocess.check_output(
+        ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True
+    ).strip()
     executable = folder / "online-smoke"
     sources = [path for path in sorted((repo / "Sources").glob("*.swift")) if path != source]
     subprocess.run([
@@ -113,7 +116,7 @@ def verify(connection, url, full_access):
     assert [resource["uri"] for resource in result["result"]["resources"]] == [shared_uri]
     status, result = rpc("resources/read", {"uri": shared_uri})
     assert status == 200
-    assert result["result"]["contents"][0]["text"] == "# Test shared channel\n\nRead-only online fixture."
+    assert result["result"]["contents"][0]["text"] == "# Test-shared-channel\n\nRead-only online fixture."
     for key in ["unshared", "trashed"]:
         status, result = rpc("resources/read", {"uri": f"fieldnote://channels/{connection[key]}.md"})
         assert status == 200 and result["error"]["code"] == -32002

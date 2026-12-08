@@ -4,22 +4,17 @@ import WebKit
 
 enum Markdown {
     private static let extensionsRegistered: Void = cmark_gfm_core_extensions_ensure_registered()
-    private static let taskHTML = try! NSRegularExpression(
-        pattern: #"(<li data-sourcepos="(\d+):[^"]+">\s*(?:<p[^>]*>\s*)?)<input type="checkbox"( checked="")? disabled=""\s*/>"#
-    )
-    private static let taskMarker = try! NSRegularExpression(
-        pattern: #"^(?:[ \t]*>[ \t]?)*[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+\[([ xX])\](?=\s|$)"#
-    )
 
     static func fragment(_ text: String) -> String {
         _ = extensionsRegistered
+        let tasks = TaskRendering(text)
         let options = CMARK_OPT_VALIDATE_UTF8 | CMARK_OPT_SOURCEPOS | CMARK_OPT_FOOTNOTES
         guard let parser = cmark_parser_new(options) else { return "" }
         defer { cmark_parser_free(parser) }
-        for name in ["table", "strikethrough", "autolink", "tasklist"] {
+        for name in ["table", "strikethrough", "autolink"] {
             if let ext = cmark_find_syntax_extension(name) { cmark_parser_attach_syntax_extension(parser, ext) }
         }
-        text.utf8CString.withUnsafeBufferPointer {
+        tasks.text.utf8CString.withUnsafeBufferPointer {
             cmark_parser_feed(parser, $0.baseAddress, $0.count - 1)
         }
         guard let document = cmark_parser_finish(parser) else { return "" }
@@ -28,33 +23,10 @@ enum Markdown {
             return ""
         }
         defer { free(rendered) }
-        let html = NSMutableString(string: String(cString: rendered))
-        let matches = taskHTML.matches(in: html as String, range: NSRange(location: 0, length: html.length))
-        for match in matches.reversed() {
-            let opening = html.substring(with: match.range(at: 1))
-            let line = html.substring(with: match.range(at: 2))
-            let checked = match.range(at: 3).location != NSNotFound
-            let mark = checked ? "✓" : ""
-            let action = checked ? "Uncheck task" : "Check task"
-            let link = "<a class=\"task \(checked ? "done" : "")\" href=\"fieldnote-task://line/\(line)\" aria-label=\"\(action)\">\(mark)</a>"
-            html.replaceCharacters(in: match.range, with: opening + link)
-        }
-        return html as String
+        return tasks.html(String(cString: rendered))
     }
 
-    static func toggleTask(line: Int, in body: String) -> String? {
-        var lines = body.components(separatedBy: "\n")
-        guard line > 0, lines.indices.contains(line - 1) else { return nil }
-        let text = lines[line - 1] as NSString
-        guard let match = taskMarker.firstMatch(in: text as String, range: NSRange(location: 0, length: text.length)) else {
-            return nil
-        }
-        let marker = match.range(at: 1)
-        lines[line - 1] = text.replacingCharacters(in: marker, with: text.substring(with: marker) == " " ? "x" : " ")
-        return lines.joined(separator: "\n")
-    }
-
-    static func page(fragment: String, colors: PreviewColors, size: Int) -> String {
+    static func page(fragment: String, colors: PreviewColors, size: Int, liveEditing: Bool = false) -> String {
         let hex = PreviewColors.hex
         return """
         <!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -84,12 +56,13 @@ enum Markdown {
         li { padding-left: .08em; margin-bottom: .36em; }
         li > ul, li > ol { margin: .35em 0; }
         li::marker { color: var(--accent); }
-        li:has(> .task), li:has(> p > .task) { list-style: none; position: relative; }
+        li:has(> .task:not(.task-inline)), li:has(> p > .task:not(.task-inline)) { list-style: none; position: relative; }
         .task { position: absolute; left: -1.45em; top: .32em; display: inline-flex;
                 width: 1em; height: 1em; justify-content: center; align-items: center;
                 border: 1px solid var(--accent); border-radius: .26em; text-decoration: none;
                 font-weight: 700; line-height: 1; color: var(--accent); }
         .task.done { background: var(--tint); }
+        .task-inline { position: static; vertical-align: -.11em; margin: 0 .13em; }
         a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
         a { color: var(--accent); text-underline-offset: .15em; }
         blockquote { margin: 1.4em 0 1em; padding: .68em .94em; color: var(--muted);
@@ -106,7 +79,8 @@ enum Markdown {
         th, td { padding: .48em .78em; }
         td { border-top: 1px solid var(--rule); }
         img { max-width: 100%; height: auto; }
-        </style></head><body>\(fragment)</body></html>
+        .fieldnote-editable > [data-sourcepos]:focus-visible { outline: 2px solid var(--accent); }
+        </style></head><body data-live-editing="\(liveEditing)">\(fragment)</body></html>
         """
     }
 }
@@ -117,12 +91,18 @@ struct MarkdownPreview: NSViewRepresentable {
     let colors: PreviewColors
     let allowTaskEditing: Bool
     let focusRequest: UUID?
-    var onToggle: (Int) -> Void
+    var onEditBlock: ((PreviewSourceBlock, String) -> Void)? = nil
+    var onToggle: (Markdown.TaskPosition) -> Void
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "fieldnoteEdit")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: MarkdownPreviewEditing.script, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true, in: .defaultClient
+        ))
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.underPageBackgroundColor = .clear
         view.setValue(false, forKey: "drawsBackground")
@@ -136,17 +116,20 @@ struct MarkdownPreview: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onToggle = allowTaskEditing ? onToggle : nil
+        coordinator.onEditBlock = onEditBlock
         if let focusRequest, focusRequest != coordinator.focusRequest {
             coordinator.focusRequest = focusRequest
             DispatchQueue.main.async { [weak view] in
                 if let view { view.window?.makeFirstResponder(view) }
             }
         }
-        coordinator.request(.init(text: text, size: size, colors: colors), in: view)
+        coordinator.request(.init(text: text, size: size, colors: colors, liveEditing: onEditBlock != nil), in: view)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.render?.cancel()
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "fieldnoteEdit",
+                                                                                contentWorld: .defaultClient)
         view.navigationDelegate = nil
         view.stopLoading()
     }
@@ -155,17 +138,25 @@ struct MarkdownPreview: NSViewRepresentable {
         let text: String
         let size: Int
         let colors: PreviewColors
+        let liveEditing: Bool
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var focusRequest: UUID?
         var render: Task<Void, Never>?
-        var onToggle: ((Int) -> Void)?
+        var onEditBlock: ((PreviewSourceBlock, String) -> Void)?
+        var onToggle: ((Markdown.TaskPosition) -> Void)?
         private var desired: RenderInput?
         private var displayed: RenderInput?
         private var lastFragment: String?
         private var navigation: WKNavigation?
         private var pageReady = false
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let source = displayed?.text, desired?.text == source,
+                  let position = message.body as? String, let block = PreviewSourceBlock(position) else { return }
+            onEditBlock?(block, source)
+        }
 
         func request(_ input: RenderInput, in view: WKWebView) {
             guard desired != input else { return }
@@ -195,7 +186,7 @@ struct MarkdownPreview: NSViewRepresentable {
                 let styleChanged = input.colors != displayed?.colors || input.size != displayed?.size
                 let textChanged = lastFragment != fragment
                 if pageReady {
-                    if styleChanged || textChanged {
+                    if styleChanged || textChanged || input.liveEditing != displayed?.liveEditing {
                         do {
                             try await updatePage(view, input: input, fragment: fragment,
                                                  styleChanged: styleChanged, textChanged: textChanged)
@@ -214,7 +205,8 @@ struct MarkdownPreview: NSViewRepresentable {
 
         private func loadPage(_ view: WKWebView, input: RenderInput, fragment: String) {
             pageReady = false
-            let html = Markdown.page(fragment: fragment, colors: input.colors, size: input.size)
+            let html = Markdown.page(fragment: fragment, colors: input.colors, size: input.size,
+                                     liveEditing: input.liveEditing)
             navigation = view.loadHTMLString(html, baseURL: nil)
         }
 
@@ -237,10 +229,14 @@ struct MarkdownPreview: NSViewRepresentable {
                     document.body.style.backgroundColor = background;
                     document.body.style.fontSize = size + "px";
                 }
+                if (textChanged || document.body.classList.contains("fieldnote-editable") !== liveEditing) {
+                    globalThis.fieldnoteEnableBlockEditing(liveEditing);
+                }
                 window.scrollTo(0, position);
                 """, arguments: [
                     "fragment": textChanged ? fragment : "", "textChanged": textChanged,
-                    "style": style, "styleChanged": styleChanged, "background": hex(colors.paper), "size": input.size
+                    "style": style, "styleChanged": styleChanged, "background": hex(colors.paper),
+                    "size": input.size, "liveEditing": input.liveEditing
                 ], in: nil, contentWorld: .defaultClient)
         }
 
@@ -273,8 +269,8 @@ struct MarkdownPreview: NSViewRepresentable {
                 return
             }
             if action.navigationType == .linkActivated {
-                if url.scheme == "fieldnote-task", let line = Int(url.lastPathComponent) {
-                    if desired?.text == displayed?.text { onToggle?(line) }
+                if url.scheme == "fieldnote-task", url.host == "offset", let offset = Int(url.lastPathComponent) {
+                    if desired?.text == displayed?.text { onToggle?(Markdown.TaskPosition(offset: offset)) }
                 } else if ["https", "http", "mailto"].contains(url.scheme ?? "") {
                     NSWorkspace.shared.open(url)
                 }

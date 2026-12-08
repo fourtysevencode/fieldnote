@@ -5,9 +5,14 @@ struct NoteDetail: View {
     let note: Note
     let palette: Palette
     @FocusState private var titleFocused: Bool
+    @StateObject private var liveEditing = LivePreviewEditingState()
 
     private var mode: EditorMode { note.trashed ? .preview : workspace.mode }
     private var folder: Folder? { note.folderID.flatMap(workspace.library.folder) }
+    private var liveEdit: LivePreviewEdit? {
+        get { liveEditing.edit }
+        nonmutating set { liveEditing.edit = newValue }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +35,10 @@ struct NoteDetail: View {
                 DispatchQueue.main.async { titleFocused = true }
             }
         }
+        .onChange(of: note.body) { _, value in
+            if let liveEdit, liveEdit.document != value { self.liveEdit = nil }
+        }
+        .onChange(of: mode) { _, _ in liveEdit = nil }
     }
 
     private var controls: some View {
@@ -98,7 +107,7 @@ struct NoteDetail: View {
         switch option {
         case .write: "Write (⌘3)"
         case .split: "Split with preview on the right (⌃⌘P)"
-        case .live: "Live preview on the left (⌥⌘L)"
+        case .live: "Editable live preview on the left (⌥⌘L)"
         case .preview: "Preview (⇧⌘P)"
         }
     }
@@ -144,12 +153,13 @@ struct NoteDetail: View {
                     Text(note.displayTitle).accessibilityLabel(note.channelTitle).accessibilityAddTraits(.isHeader)
                 } else {
                     TextField("Untitled", text: Binding(get: { note.title }, set: { value in
-                        workspace.library.change(note) { $0.title = value }
+                        workspace.library.change(note) { $0.title = Note.channelName(value, keepingTrailingSeparator: true) }
                     }))
                     .textFieldStyle(.plain)
                     .focused($titleFocused)
                     .onSubmit { workspace.focus(.editor) }
                     .accessibilityLabel("Channel name")
+                    .accessibilityHint("Spaces become hyphens")
                 }
             }
             .font(.system(size: 39, weight: .semibold, design: .serif))
@@ -247,24 +257,50 @@ struct NoteDetail: View {
     private var previewPane: some View {
         VStack(alignment: .leading, spacing: 8) {
             if mode.usesTwoPanes {
-                Label(mode == .live ? "Live preview" : "Preview", systemImage: "eye")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(palette.soft)
-                    .frame(height: 28)
-                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    Label(mode == .live ? "Live preview" : "Preview", systemImage: "eye")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.soft)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    if mode == .live {
+                        Button(liveEdit == nil ? "Edit Markdown" : "Done") {
+                            if liveEdit == nil {
+                                beginLiveEdit(NSRange(location: 0, length: (note.body as NSString).length))
+                            } else {
+                                finishLiveEdit()
+                            }
+                        }
+                        .buttonStyle(ChromeStyle(palette: palette))
+                        .help(liveEdit == nil ? "Edit this channel from Live View" : "Finish editing in Live View")
+                    }
+                }
+                .frame(height: 28)
+            }
+            if let edit = liveEdit, mode == .live {
+                MarkdownEditor(text: edit.markdown, size: workspace.fontSize, palette: palette,
+                               focusRequest: edit.id, command: nil, accessibilityName: "Markdown in Live View") { value in
+                    updateLiveEdit(id: edit.id, markdown: value)
+                }
+                .id(edit.id)
+                .frame(minHeight: 72, idealHeight: 125, maxHeight: 160)
+                .onExitCommand(perform: finishLiveEdit)
+                line
             }
             ZStack(alignment: .topLeading) {
                 if !note.body.isEmpty || mode.usesTwoPanes {
                     MarkdownPreview(text: note.body, size: workspace.fontSize, colors: palette.preview,
                                     allowTaskEditing: !note.trashed,
-                                    focusRequest: workspace.focusRequest?.target == .reader ? workspace.focusRequest?.id : nil) { line in
-                        if let content = Markdown.toggleTask(line: line, in: note.body) {
+                                    focusRequest: workspace.focusRequest?.target == .reader ? workspace.focusRequest?.id : nil,
+                                    onEditBlock: mode == .live ? editPreviewBlock : nil) { position in
+                        if let content = Markdown.toggleTask(at: position, in: note.body) {
                             workspace.library.change(note, immediate: true) { $0.body = content }
                         }
                     }
                 }
-                if note.body.isEmpty {
-                    Text(note.trashed ? "This note is empty." : "Write something to see your preview.")
+                if note.body.isEmpty && liveEdit == nil {
+                    Text(note.trashed ? "This note is empty." :
+                            (mode == .live ? "Choose Edit Markdown to start writing." : "Write something to see your preview."))
                         .font(.system(size: 13))
                         .foregroundStyle(palette.soft)
                         .allowsHitTesting(false)
@@ -273,6 +309,28 @@ struct NoteDetail: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func editPreviewBlock(_ block: PreviewSourceBlock, source: String) {
+        guard source == note.body, let range = block.range(in: note.body) else { return }
+        beginLiveEdit(range)
+    }
+
+    private func beginLiveEdit(_ range: NSRange) {
+        guard mode == .live else { return }
+        liveEdit = LivePreviewEdit(source: note.body, range: range)
+    }
+
+    private func updateLiveEdit(id: UUID, markdown: String) {
+        guard var edit = liveEdit, edit.id == id, edit.document == note.body else { return }
+        edit.markdown = markdown
+        liveEdit = edit
+        workspace.library.change(note) { $0.body = edit.document }
+    }
+
+    private func finishLiveEdit() {
+        liveEdit = nil
+        workspace.focus(.reader)
     }
 
     private var formatBar: some View {
@@ -321,6 +379,26 @@ struct NoteDetail: View {
     }
 
     private var line: some View { Rectangle().fill(palette.border).frame(height: 1) }
+}
+
+private final class LivePreviewEditingState: ObservableObject {
+    @Published var edit: LivePreviewEdit?
+}
+
+private struct LivePreviewEdit {
+    let id = UUID()
+    let prefix: String
+    let suffix: String
+    var markdown: String
+
+    var document: String { prefix + markdown + suffix }
+
+    init(source: String, range: NSRange) {
+        let text = source as NSString
+        prefix = text.substring(to: range.location)
+        markdown = text.substring(with: range)
+        suffix = text.substring(from: NSMaxRange(range))
+    }
 }
 
 private struct NoteWordCount: View {

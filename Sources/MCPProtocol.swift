@@ -362,7 +362,7 @@ enum FieldnoteMCP {
         guard !title.isEmpty, !title.contains(where: \.isNewline) else {
             throw ToolProblem("Provide a channel title on one line.")
         }
-        return title
+        return Note.channelName(title)
     }
 
     private static func orderedNotes(_ notes: [Note]) -> [Note] {
@@ -563,7 +563,7 @@ enum FieldnoteMCP {
             let expected = Self.field("string", "The revision returned on the most recent read.")
             let serverID = Self.field("string", "The server UUID. Use an empty string for channels without a server.")
             let icon = Self.field("string", "One of the symbols returned by fieldnote_list_servers.")
-            let title = Self.field("string", "The channel title on one line, with or without a leading #.")
+            let title = Self.field("string", "The channel title on one line. A leading # is optional and spaces become hyphens.")
             let markdown = Self.field("string", "The Markdown body. The channel title is stored separately.")
             let tags: Object = ["type": "array", "items": ["type": "string"], "maxItems": 32,
                                 "description": "The complete list of channel tags."]

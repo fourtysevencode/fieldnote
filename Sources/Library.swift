@@ -60,16 +60,22 @@ enum NoteSort: String, CaseIterable {
     private var searchRevision = 0
     @ObservationIgnored private var searchIndex: String?
 
-    var displayTitle: String {
-        let name = Self.withoutChannelPrefix(title).trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? "Untitled" : name
-    }
+    var displayTitle: String { title.isEmpty ? "Untitled" : title }
     var channelTitle: String { "#" + displayTitle }
 
     static func withoutChannelPrefix(_ name: String) -> String {
         let visible = name.drop(while: \.isWhitespace)
         guard visible.first == "#" else { return name }
         return String(visible.drop(while: { $0 == "#" || $0.isWhitespace }))
+    }
+
+    static func channelName(_ value: String, keepingTrailingSeparator: Bool = false) -> String {
+        let name = withoutChannelPrefix(value).split(whereSeparator: \.isWhitespace).joined(separator: "-")
+        // A typed space is a visible hyphen even before the next word begins.
+        if keepingTrailingSeparator, !name.isEmpty, value.last?.isWhitespace == true {
+            return name + "-"
+        }
+        return name
     }
     fileprivate var record: NoteRecord {
         NoteRecord(id: id, title: title, body: body, folderID: folderID, tags: tags, pinned: pinned,
@@ -79,7 +85,7 @@ enum NoteSort: String, CaseIterable {
     init(_ record: NoteRecord, excerpt: String? = nil) {
         id = record.id
         created = record.created
-        title = Self.withoutChannelPrefix(record.title)
+        title = Self.channelName(record.title)
         body = record.body
         folderID = record.folderID
         tags = record.tags
@@ -93,7 +99,7 @@ enum NoteSort: String, CaseIterable {
     func update(_ changes: (inout NoteRecord) -> Void) -> Bool {
         var draft = record
         changes(&draft)
-        draft.title = Self.withoutChannelPrefix(draft.title)
+        draft.title = Self.channelName(draft.title)
         let textChanged = title != draft.title || body != draft.body
         if textChanged || tags != draft.tags {
             searchIndex = nil
@@ -125,7 +131,7 @@ enum NoteSort: String, CaseIterable {
         let index = searchIndex ?? ""
         return terms.allSatisfy { term in
             if term.hasPrefix("#"), term.count > 1 {
-                let name = String(term.dropFirst()).replacingOccurrences(of: "-", with: " ")
+                let name = String(term.dropFirst())
                 return Self.normalized(displayTitle).contains(name) ||
                     tags.contains { Self.normalized($0).contains(term.dropFirst()) }
             }

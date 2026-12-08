@@ -146,6 +146,7 @@ struct MarkdownEditor: NSViewRepresentable {
     let palette: Palette
     let focusRequest: UUID?
     let command: EditorRequest?
+    var accessibilityName = "Markdown source"
     var onEdit: (String) -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -183,7 +184,7 @@ struct MarkdownEditor: NSViewRepresentable {
         editor.textContainer?.lineFragmentPadding = 0
         editor.textContainerInset = NSSize(width: 1, height: 3)
         editor.delegate = coordinator
-        editor.setAccessibilityLabel("Markdown source")
+        editor.setAccessibilityLabel(accessibilityName)
         scroll.documentView = editor
         return scroll
     }

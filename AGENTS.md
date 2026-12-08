@@ -17,6 +17,8 @@ python3 Tests/online_smoke.py
 
 Use the Xcode command-line tools and Python 3. The default build uses the host architecture. Set `FIELDNOTE_ARCH=universal` for a release with Apple silicon and Intel support. Keep generated builds in the ignored `build/` directory. Review the diff before release builds, verify the bundle signature and both architectures, and keep only the latest installed `/Applications/Fieldnote.app` on the owner's Mac after a verified upgrade.
 
+GitHub releases used by the updater need both `Fieldnote-macOS-<version>.zip` and its detached `.zip.sig` signature. Package the app with `ditto -c -k --keepParent`, then run `swift Tools/sign-release.swift <path-to-archive.zip>`. Back up the private key at `.git/fieldnote-release-signing.key` securely before replacing the local clone. Published builds trust the public key in `Resources/UpdateSigningKey.txt`.
+
 ## App behavior to preserve
 
 - Keep Quick Search available with ⌘K, including arrow-key navigation and Return to open a result. Test keyboard focus and dismissal when changing dialogs. Preserve the current fonts, left-side live Markdown preview, and borderless True Black styling. Apply the saved theme before the first window appears.

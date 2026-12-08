@@ -129,6 +129,14 @@ struct WorkspaceDialog: View {
             }
             Stepper("Markdown text size: \(workspace.fontSize) pt", value: $workspace.fontSize, in: 12...22)
             Divider()
+            Toggle("Automatically check for updates", isOn: $workspace.automaticallyChecksForUpdates)
+            Button("Check for Updates…") { workspace.checkForUpdates?() }
+                .disabled(workspace.updater.busy || workspace.checkForUpdates == nil)
+            if let message = workspace.updater.message {
+                Text(message).font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            Divider()
             mcpSettings
         }
     }

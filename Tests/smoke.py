@@ -85,19 +85,23 @@ def run(bundle):
             assert len(declaration["tools"]) == 10
             found = check_ok(tool(executable, env, "search_channels", {"query": "cafe #planning"}))
             assert found["channels"][0]["id"] == note_id.lower()
+            assert found["channels"][0]["title"] == "Café-research"
+            by_name = check_ok(tool(executable, env, "search_channels", {"query": "#cafe-research"}))
+            assert by_name["channels"][0]["id"] == note_id.lower()
             resource = result(executable, env, "resources/list")["resources"][0]
             exported = result(executable, env, "resources/read", {"uri": resource["uri"]})
-            assert exported["contents"][0]["text"].startswith("# Café research\n")
+            assert exported["contents"][0]["text"].startswith("# Café-research\n")
             blocked = rpc(executable, env, "resources/read", {"uri": "file:///tmp/unrelated.md"})
             assert json.loads(blocked.stdout)["error"]["code"] == -32602
 
             created = check_ok(tool(executable, env, "create_channel", {
-                "title": "#Release smoke", "markdown": "## First\n\nA draft.",
+                "title": "#Release \t smoke", "markdown": "## First\n\nA draft.",
                 "server_id": server_id, "tags": ["check"], "pinned": True,
             }))["channel"]
+            assert created["title"] == "Release-smoke"
             updated = check_ok(tool(executable, env, "update_channel", {
                 "channel_id": created["id"], "expected_revision": created["revision"],
-                "find": "A draft.", "replace": "**An edit.**",
+                "find": "A draft.", "replace": "**An edit.**", "title": "Release notes",
             }))["channel"]
             stale = tool(executable, env, "update_channel", {
                 "channel_id": created["id"], "expected_revision": created["revision"], "markdown": "Wrong",
@@ -114,6 +118,7 @@ def run(bundle):
             }))["channel"]
             assert not restored["trashed"] and restored["id"] == created["id"]
             disk = json.loads((library / "Notes" / (created["id"].upper() + ".json")).read_text())
+            assert disk["title"] == "Release-notes"
             assert disk["body"] == read["markdown"] and disk["pinned"]
             for key, value in previous_settings.items():
                 assert json.loads((library / "Settings.json").read_text())[key] == value
@@ -153,7 +158,8 @@ def verify_shared_library(bundle, upgrade):
         with tempfile.TemporaryDirectory(prefix="fieldnote-restart-") as folder:
             library = Path(folder)
             settings = library / "Settings.json"
-            settings.write_text(json.dumps({"mcpEnabled": True, "theme": "Forest", "fontSize": 18}))
+            settings.write_text(json.dumps({"mcpEnabled": True, "theme": "Forest", "fontSize": 18,
+                                            "automaticallyChecksForUpdates": False}))
             env = dict(os.environ, FIELDNOTE_LIBRARY_PATH=str(library),
                        FIELDNOTE_LEGACY_LIBRARY_PATH="", FIELDNOTE_MCP_INSTANCE=instance)
             lock = os.open(runtime / "lock", os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
@@ -192,6 +198,7 @@ def verify_shared_library(bundle, upgrade):
                          relaunched, "MCP did not restart using the saved preference.")
                 prefs = json.loads(settings.read_text())
                 assert prefs["mcpEnabled"] is True and prefs["theme"] == "Forest" and prefs["fontSize"] == 18
+                assert prefs["automaticallyChecksForUpdates"] is False
                 read_back = check_ok(tool(upgraded_executable, env, "read_channel", {"channel_id": channel["id"]}))
                 assert read_back["channel"]["markdown"] == "Same note after the update."
             finally:

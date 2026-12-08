@@ -74,6 +74,17 @@ enum Confirmation: String, Identifiable {
     @ObservationIgnored private var restoringSettings = false
     @ObservationIgnored private var windowFrame: String?
     let onlineMCP = MCPOnlineSession()
+    let updater = AppUpdater()
+    @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
+    @ObservationIgnored var checkForUpdates: (() -> Void)?
+    var automaticallyChecksForUpdates = true {
+        didSet {
+            guard !restoringSettings, oldValue != automaticallyChecksForUpdates else { return }
+            persistSettings()
+            library.flush()
+            updatePreferenceChanged?(automaticallyChecksForUpdates)
+        }
+    }
     @ObservationIgnored private lazy var mcpTransport = MCPTransport()
     @ObservationIgnored private var mcpStartTask: Task<Void, Never>?
     private(set) var mcpEnabled = false
@@ -128,6 +139,7 @@ enum Confirmation: String, Identifiable {
         mode = settings.mode.flatMap(EditorMode.init(rawValue:)) ?? .preview
         windowFrame = settings.windowFrame
         mcpEnabled = settings.mcpEnabled ?? false
+        automaticallyChecksForUpdates = settings.automaticallyChecksForUpdates ?? true
         selectedID = visibleNotes.first { $0.id == settings.lastNote }?.id ?? visibleNotes.first?.id
         restoringSettings = false
         persistSettings()
@@ -169,7 +181,8 @@ enum Confirmation: String, Identifiable {
         library.storeSettings(LibrarySettings(theme: theme.rawValue, blackAccent: blackAccent.rawValue,
                                               fontSize: fontSize, sort: sort.rawValue, mode: mode.rawValue,
                                               lastNote: selectedID, windowFrame: windowFrame,
-                                              mcpEnabled: mcpEnabled))
+                                              mcpEnabled: mcpEnabled,
+                                              automaticallyChecksForUpdates: automaticallyChecksForUpdates))
     }
 
     func restoreWindowFrame(_ window: NSWindow) {
@@ -285,7 +298,7 @@ enum Confirmation: String, Identifiable {
 
     var searchResults: [Note] {
         let terms = tokens.filter { $0 != "#" }
-        let titleQuery = terms.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let titleQuery = Note.channelName(terms.joined(separator: " "))
         let source = library.notes(in: scope == .trash ? .trash : .all)
         return source.compactMap { note -> (note: Note, rank: Int)? in
             guard note.matches(terms) else { return nil }
@@ -638,9 +651,13 @@ final class MenuAction {
 final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private let workspace = Workspace(library: Library(root: FieldnoteLocation.library))
     private var window: NSWindow?
+    private var preparedUpdate: PreparedUpdate?
 
     static func main() {
         if CommandLine.arguments.dropFirst().first == "--mcp-stdio" { MCPTransport.runBridge() }
+        if CommandLine.arguments.dropFirst().first == "--finish-update" {
+            PreparedUpdate.finish(arguments: Array(CommandLine.arguments.dropFirst(2)))
+        }
         let app = NSApplication.shared
         let delegate = FieldnoteApp()
         app.delegate = delegate
@@ -656,7 +673,23 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             let appWindow = showMainWindow()
             await workspace.loadLibrary()
             workspace.restoreWindowFrame(appWindow)
+            if workspace.library.isReady {
+                workspace.updatePreferenceChanged = { [weak self] enabled in self?.scheduleUpdates(enabled) }
+                workspace.checkForUpdates = { [weak self] in
+                    self?.workspace.updater.checkForUpdate(manual: true) { [weak self] update in self?.install(update) }
+                }
+                scheduleUpdates(workspace.automaticallyChecksForUpdates)
+            }
         }
+    }
+
+    @MainActor private func scheduleUpdates(_ enabled: Bool) {
+        workspace.updater.scheduleChecks(enabled: enabled) { [weak self] update in self?.install(update) }
+    }
+
+    private func install(_ update: PreparedUpdate) {
+        preparedUpdate = update
+        NSApp.terminate(nil)
     }
 
     private func showMainWindow() -> NSWindow {
@@ -704,6 +737,22 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let window { workspace.storeWindowFrame(window) }
         workspace.library.flush()
+        if let update = preparedUpdate {
+            preparedUpdate = nil
+            do {
+                guard !workspace.library.hasUnsavedChanges else {
+                    workspace.flash("Save your changes before installing the update.")
+                    update.discard()
+                    return .terminateCancel
+                }
+                try update.handOff()
+                return .terminateNow
+            } catch {
+                update.discard()
+                workspace.flash("Fieldnote couldn’t start the update installer.")
+                return .terminateCancel
+            }
+        }
         guard workspace.library.hasUnsavedChanges else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Some changes could not be saved"
@@ -714,6 +763,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        workspace.updater.stopCheck()
         workspace.onlineMCP.stop()
         workspace.stopMCP()
     }
