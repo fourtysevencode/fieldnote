@@ -1,0 +1,70 @@
+import SwiftUI
+
+struct CloudAccountSettings: View {
+    let workspace: Workspace
+    let palette: Palette
+    @State private var origin = ""
+    @State private var clientID = ""
+    @State private var confirmingSync = false
+
+    private var sync: CloudSync { workspace.cloudSync }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let account = sync.account {
+                Text("Signed in as \(account.label)")
+                if sync.linkedConfiguration == nil {
+                    Text("Enable sync to keep this library on your Mac and in your Fieldnote account.")
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Enable Cloud Sync…") { confirmingSync = true }
+                        .disabled(sync.busy)
+                }
+                HStack {
+                    if sync.linkedConfiguration != nil {
+                        Button("Sync Now") { sync.syncNow(library: workspace.library) }
+                    }
+                    Button("Sign Out") {
+                        Task { await sync.signOut(library: workspace.library) }
+                    }
+                }
+                .disabled(sync.busy)
+            } else {
+                Text("Sign in to sync your library across Macs. Fieldnote keeps a local copy for offline use.")
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextField("Fieldnote server URL", text: $origin, prompt: Text("https://"))
+                    .disabled(sync.linkedConfiguration != nil || sync.busy)
+                TextField("Mac OAuth client ID", text: $clientID)
+                    .disabled(sync.linkedConfiguration != nil || sync.busy)
+                Button("Sign In…") {
+                    Task { await sync.signIn(origin: origin, clientID: clientID, library: workspace.library) }
+                }
+                .disabled(sync.busy || origin.isEmpty || clientID.isEmpty)
+            }
+            if sync.busy {
+                ProgressView().controlSize(.small).accessibilityLabel("Working")
+            }
+            if let message = sync.message {
+                Text(message).foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .onAppear {
+            if let linked = sync.linkedConfiguration {
+                origin = linked.origin.absoluteString
+                clientID = linked.clientID
+            } else {
+                origin = Bundle.main.object(forInfoDictionaryKey: "FieldnoteCloudURL") as? String ?? ""
+                clientID = Bundle.main.object(forInfoDictionaryKey: "FieldnoteOAuthClientID") as? String ?? ""
+            }
+        }
+        .alert("Sync this library?", isPresented: $confirmingSync) {
+            Button("Enable Cloud Sync") { sync.enable(library: workspace.library) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Fieldnote will upload this Mac’s channels and servers, including Trash, and download the library already in your account. Keep using this library offline after signing out.")
+        }
+    }
+}

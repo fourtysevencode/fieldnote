@@ -70,16 +70,24 @@ struct LibrarySettings: Codable, Equatable, Sendable {
     var lastLaunchedVersion: String?
 }
 
+struct LibraryStarterRecords: Codable, Sendable {
+    let folders: [Folder]
+    let notes: [NoteRecord]
+}
+
 struct LibrarySnapshot: Sendable {
     var folders: [Folder]
     var notes: [(record: NoteRecord, excerpt: String)]
     var settings: LibrarySettings?
     var warning: String?
+    var contentReadFailed = false
+    var starter: LibraryStarterRecords?
 }
 
 enum LibraryStorage {
     static let foldersFilename = "Folders.json"
     static let settingsFilename = "Settings.json"
+    private static let starterFilename = ".starter-library.json"
     private static let migrationMarker = ".migrated-from-application-support"
 
     static func startupSettings(root: URL, legacy: URL?) throws -> LibrarySettings? {
@@ -110,7 +118,10 @@ enum LibraryStorage {
 
         if files.fileExists(atPath: serversFile.path) {
             do { snapshot.folders = try decoder.decode([Folder].self, from: Data(contentsOf: serversFile)) }
-            catch { snapshot.warning = "Servers could not be loaded. \(error.localizedDescription)" }
+            catch {
+                snapshot.warning = "Servers could not be loaded. \(error.localizedDescription)"
+                snapshot.contentReadFailed = true
+            }
         } else if entries.isEmpty {
             let starter = StarterLibrary.make()
             for record in starter.records {
@@ -118,6 +129,10 @@ enum LibraryStorage {
                 try encoder.encode(record).write(to: url, options: [.atomic])
             }
             try encoder.encode(starter.folders).write(to: serversFile, options: [.atomic])
+            let original = LibraryStarterRecords(folders: starter.folders, notes: starter.records)
+            if let data = try? encoder.encode(original) {
+                try? data.write(to: root.appendingPathComponent(starterFilename), options: [.atomic])
+            }
             snapshot.folders = starter.folders
             snapshot.notes = starter.records.map { ($0, Note.snippet($0.body)) }
         }
@@ -128,7 +143,12 @@ enum LibraryStorage {
                 snapshot.notes.append((record, Note.snippet(record.body)))
             } catch {
                 snapshot.warning = "A note could not be read. Its original file is still in the library."
+                snapshot.contentReadFailed = true
             }
+        }
+        let starterURL = root.appendingPathComponent(starterFilename)
+        if let original = try? Data(contentsOf: starterURL) {
+            snapshot.starter = try? decoder.decode(LibraryStarterRecords.self, from: original)
         }
         do { snapshot.settings = try readSettings(in: root) }
         catch { snapshot.warning = snapshot.warning ?? "Settings could not be read. Default settings will be used." }

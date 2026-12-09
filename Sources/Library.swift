@@ -177,6 +177,7 @@ enum NoteSort: String, CaseIterable {
     var error: String?
     private(set) var isLoading = true
     private(set) var isReady = false
+    private(set) var cloudReadComplete = false
     private(set) var loadError: String?
     private(set) var settings: LibrarySettings?
     @ObservationIgnored private var pending: [UUID: Note] = [:]
@@ -186,6 +187,8 @@ enum NoteSort: String, CaseIterable {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var folderChangesPending = false
     @ObservationIgnored private var settingsChangesPending = false
+    @ObservationIgnored private var starterRecords: LibraryStarterRecords?
+    @ObservationIgnored var cloudDidWrite: (() -> Void)?
     @ObservationIgnored let root: URL
     @ObservationIgnored private let notesDirectory: URL
     @ObservationIgnored private let encoder = JSONEncoder()
@@ -222,6 +225,8 @@ enum NoteSort: String, CaseIterable {
         notes = snapshot.notes.map { Note($0.record, excerpt: $0.excerpt) }
         settings = snapshot.settings
         error = snapshot.warning
+        cloudReadComplete = !snapshot.contentReadFailed
+        starterRecords = snapshot.starter
         isReady = true
     }
 
@@ -285,12 +290,14 @@ enum NoteSort: String, CaseIterable {
         saveTask?.cancel()
         saveTask = nil
         let changed = pending
+        var wroteContent = false
         for (id, note) in changed {
             if editedNotes.remove(id) != nil { note.touch() }
             note.refreshSummary()
             do {
                 try save(note.record, to: noteURL(id))
                 pending.removeValue(forKey: id)
+                wroteContent = true
             } catch {
                 self.error = "“\(note.displayTitle)” could not be saved. \(error.localizedDescription)"
             }
@@ -299,6 +306,7 @@ enum NoteSort: String, CaseIterable {
             do {
                 try save(folders, to: root.appendingPathComponent(LibraryStorage.foldersFilename))
                 folderChangesPending = false
+                wroteContent = true
             } catch {
                 self.error = "Servers could not be saved. \(error.localizedDescription)"
             }
@@ -311,6 +319,7 @@ enum NoteSort: String, CaseIterable {
                 self.error = "Settings could not be saved. \(error.localizedDescription)"
             }
         }
+        if wroteContent { cloudDidWrite?() }
     }
 
     var hasUnsavedChanges: Bool { !pending.isEmpty || folderChangesPending || settingsChangesPending }
@@ -338,6 +347,12 @@ enum NoteSort: String, CaseIterable {
     }
 
     func removeFolder(_ id: UUID) {
+        guard folder(id) != nil else { return }
+        do { try markCloudDeletion(id) }
+        catch {
+            self.error = "The server could not be removed. \(error.localizedDescription)"
+            return
+        }
         folders.removeAll { $0.id == id }
         for note in notes where note.folderID == id {
             note.update { $0.folderID = nil }
@@ -349,11 +364,13 @@ enum NoteSort: String, CaseIterable {
 
     func delete(_ note: Note) {
         do {
+            try markCloudDeletion(note.id)
             let url = noteURL(note.id)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             pending.removeValue(forKey: note.id)
             editedNotes.remove(note.id)
             notes.removeAll { $0.id == note.id }
+            cloudDidWrite?()
         } catch {
             self.error = "“\(note.displayTitle)” could not be deleted. \(error.localizedDescription)"
         }
@@ -384,6 +401,80 @@ enum NoteSort: String, CaseIterable {
             }
         }
         return imported
+    }
+
+    private var cloudDeletionsURL: URL { root.appendingPathComponent(".cloud-deletions.json") }
+
+    func cloudDeletions() throws -> Set<UUID> {
+        do { return try JSONDecoder().decode(Set<UUID>.self, from: Data(contentsOf: cloudDeletionsURL)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
+    func clearCloudDeletions(_ ids: Set<UUID>) throws {
+        let current = try cloudDeletions()
+        let remaining = current.subtracting(ids)
+        if remaining != current { try save(remaining, to: cloudDeletionsURL) }
+    }
+
+    private func markCloudDeletion(_ id: UUID) throws {
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(CloudJournal.filename).path) else { return }
+        var ids = try cloudDeletions()
+        if ids.insert(id).inserted { try save(ids, to: cloudDeletionsURL) }
+    }
+
+    func cloudRecords() -> [UUID: CloudRecord] {
+        var records: [UUID: CloudRecord] = [:]
+        for folder in folders {
+            records[folder.id] = folder.cloudRecord
+        }
+        for note in notes { records[note.id] = note.record.cloudRecord }
+        return records
+    }
+
+    func cloudStarterRecords() -> [CloudRecord] {
+        guard let starterRecords else { return [] }
+        return starterRecords.notes.map(\.cloudRecord) + starterRecords.folders.map(\.cloudRecord)
+    }
+
+    func applyCloudChanges(_ changes: [CloudIncoming]) throws {
+        guard !hasUnsavedChanges else { throw CloudSyncError.localSave }
+        var existing = cloudRecords()
+        for change in changes {
+            // Replay files already written after an interrupted commit and keep any newer local edit.
+            guard existing[change.id] == change.before, existing[change.id] != change.after else { continue }
+            switch change.kind {
+            case .channel:
+                if let after = change.after {
+                    let record = try NoteRecord(cloudRecord: after)
+                    try save(record, to: noteURL(record.id))
+                    if let note = notes.first(where: { $0.id == record.id }) {
+                        note.update { $0 = record }
+                        note.refreshSummary()
+                    } else {
+                        notes.append(Note(record))
+                    }
+                } else {
+                    let url = noteURL(change.id)
+                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                    notes.removeAll { $0.id == change.id }
+                }
+            case .server:
+                var updated = folders
+                if let after = change.after {
+                    guard let name = after.fields["name"]?.text, let color = after.fields["color"]?.number else {
+                        throw CloudSyncError.invalidResponse
+                    }
+                    let folder = Folder(name, color: color, id: after.id, icon: after.fields["icon"]?.text)
+                    if let index = updated.firstIndex(where: { $0.id == folder.id }) { updated[index] = folder }
+                    else { updated.append(folder) }
+                } else {
+                    updated.removeAll { $0.id == change.id }
+                }
+                try save(updated, to: root.appendingPathComponent(LibraryStorage.foldersFilename))
+                folders = updated
+            }
+            existing[change.id] = change.after
+        }
     }
 
     private func noteURL(_ id: UUID) -> URL { notesDirectory.appendingPathComponent(id.uuidString + ".json") }
@@ -464,5 +555,45 @@ enum StarterLibrary {
             """, folderID: studio.id, tags: ["ideas"], created: now, updated: now.addingTimeInterval(-245000))
         ]
         return ([studio, personal, reading], records)
+    }
+}
+
+
+private extension Folder {
+    var cloudRecord: CloudRecord {
+        CloudRecord(kind: .server, id: id, fields: [
+            "name": .text(name), "color": .number(color), "icon": icon.map(CloudField.text) ?? .null
+        ])
+    }
+}
+
+private extension NoteRecord {
+    var cloudRecord: CloudRecord {
+        let dates = ISO8601DateFormatter()
+        dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return CloudRecord(kind: .channel, id: id, fields: [
+            "title": .text(title), "body": .text(body), "folderID": folderID.map { .text($0.uuidString.lowercased()) } ?? .null,
+            "tags": .strings(tags), "pinned": .flag(pinned), "trashed": .flag(trashed),
+            "created": .text(dates.string(from: created)), "updated": .text(dates.string(from: updated))
+        ])
+    }
+
+    init(cloudRecord: CloudRecord) throws {
+        let fields = cloudRecord.fields
+        let dates = ISO8601DateFormatter()
+        dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func parse(_ field: String) -> Date? {
+            guard let value = fields[field]?.text else { return nil }
+            return dates.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        }
+        guard let title = fields["title"]?.text, let body = fields["body"]?.text,
+              let tags = fields["tags"]?.strings, let pinned = fields["pinned"]?.flag,
+              let trashed = fields["trashed"]?.flag, let created = parse("created"), let updated = parse("updated") else {
+            throw CloudSyncError.invalidResponse
+        }
+        let folderID = fields["folderID"]?.text.flatMap(UUID.init(uuidString:))
+        if fields["folderID"] != .null, folderID == nil { throw CloudSyncError.invalidResponse }
+        self.init(id: cloudRecord.id, title: title, body: body, folderID: folderID, tags: tags,
+                  pinned: pinned, trashed: trashed, created: created, updated: updated)
     }
 }

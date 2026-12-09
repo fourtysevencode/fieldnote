@@ -7,6 +7,11 @@
     <key>CFBundleName</key><string>Fieldnote</string>
     <key>CFBundleExecutable</key><string>Fieldnote</string>
     <key>CFBundleIdentifier</key><string>local.fieldnote.markdown</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>local.fieldnote.markdown.oauth</string>
+        <key>CFBundleURLSchemes</key><array><string>fieldnote</string></array>
+    </dict></array>
     <key>CFBundleIconFile</key><string>Fieldnote.icns</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>

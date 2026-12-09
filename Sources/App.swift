@@ -35,7 +35,7 @@ enum MCPState {
 }
 
 enum MCPPanel {
-    case manual, online
+    case manual, online, cloudAccount
 }
 
 enum WorkspaceSheet: String, Identifiable {
@@ -80,6 +80,7 @@ enum Confirmation: String, Identifiable {
     @ObservationIgnored private var windowFrame: String?
     private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     let onlineMCP = MCPOnlineSession()
+    let cloudSync = CloudSync()
     let updater = AppUpdater()
     @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
     @ObservationIgnored var checkForUpdates: (() -> Void)?
@@ -133,7 +134,16 @@ enum Confirmation: String, Identifiable {
     @MainActor func loadLibrary() async {
         guard !library.isReady else { return }
         await library.load(migrating: FieldnoteLocation.legacyLibrary)
-        if library.isReady { restoreSettings() }
+        if library.isReady {
+            restoreSettings()
+            cloudSync.load(library: library)
+            library.cloudDidWrite = { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.cloudSync.localChangesSaved(library: self.library)
+                }
+            }
+        }
     }
 
     private func restoreSettings() {
@@ -773,7 +783,14 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         if let window { workspace.storeWindowFrame(window) }
     }
 
-    func applicationDidResignActive(_ notification: Notification) { workspace.library.flush() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        workspace.cloudSync.foreground(true, library: workspace.library)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        workspace.cloudSync.foreground(false, library: workspace.library)
+        workspace.library.flush()
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let window { workspace.storeWindowFrame(window) }

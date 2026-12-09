@@ -23,6 +23,8 @@ struct WorkspaceDialog: View {
             case .settings:
                 if mcpPanel == .online {
                     MCPOnlineSetup(workspace: workspace, palette: palette)
+                } else if mcpPanel == .cloudAccount {
+                    CloudAccountSettings(workspace: workspace, palette: palette)
                 } else if mcpPanel == .manual, let executable = Bundle.main.executableURL {
                     MCPManualSetup(configuration: MCPConfiguration(executable: executable), palette: palette)
                 } else {
@@ -95,6 +97,7 @@ struct WorkspaceDialog: View {
             switch mcpPanel {
             case .manual: "Manual MCP Setup"
             case .online: "Online MCP"
+            case .cloudAccount: "Fieldnote Account"
             case nil: "Settings"
             }
         case .folder: workspace.folderBeingEdited == nil ? "New Server" : "Server Settings"
@@ -135,6 +138,8 @@ struct WorkspaceDialog: View {
                 Text(message).font(.system(size: 11.5)).foregroundStyle(palette.muted)
                     .accessibilityAddTraits(.updatesFrequently)
             }
+            Divider()
+            Button("Account and Sync…") { workspace.mcpPanel = .cloudAccount }
             Divider()
             mcpSettings
         }
