@@ -1,0 +1,125 @@
+import "./style.css";
+
+const page = document.querySelector("#content");
+const onAccount = /^\/account\/?$/.test(window.location.pathname);
+const template = document.querySelector(onAccount ? "#account" : "#landing");
+page.append(template.content.cloneNode(true));
+
+if (onAccount) {
+  document.title = "Your account — Fieldnote";
+  document.querySelector("nav a").setAttribute("aria-current", "page");
+  startAccount();
+}
+
+function startAccount() {
+  const status = document.querySelector("#account-status");
+  const signedIn = document.querySelector("#signed-in");
+  const signedOut = document.querySelector("#signed-out");
+  const connectionList = document.querySelector("#connections");
+  const signOut = document.querySelector("#sign-out");
+  const endpoint = document.querySelector("#endpoint");
+  const copy = document.querySelector("#copy-endpoint");
+
+  function message(text) {
+    status.textContent = text;
+    status.hidden = !text;
+  }
+
+  async function mutate(action, data) {
+    const response = await fetch(`/api/account/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!response.ok) throw new Error("Account request failed");
+  }
+
+  function connectionRow(grant) {
+    const row = document.createElement("li");
+    const details = document.createElement("div");
+    const name = document.createElement("strong");
+    const summary = document.createElement("p");
+    const button = document.createElement("button");
+    name.textContent = grant.clientName || "Connected app";
+    const count = grant.channels?.length ?? 0;
+    const level = grant.mode === "full"
+      ? "Full access"
+      : `Read only · ${count} ${count === 1 ? "channel" : "channels"}`;
+    const expiry = new Date(grant.expiresAt);
+    summary.textContent = Number.isFinite(expiry.getTime())
+      ? `${level} · Expires ${expiry.toLocaleDateString()}`
+      : level;
+    button.className = "button secondary";
+    button.type = "button";
+    button.textContent = "Disconnect";
+    button.setAttribute("aria-label", `Disconnect ${name.textContent}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await mutate("revoke", { id: grant.id });
+        await load(`${name.textContent} disconnected.`);
+        document.querySelector("#connections-title").setAttribute("tabindex", "-1");
+        document.querySelector("#connections-title").focus();
+      } catch {
+        message("Could not disconnect this app. Try again.");
+        button.disabled = false;
+      }
+    });
+    details.append(name, summary);
+    row.append(details, button);
+    return row;
+  }
+
+  async function load(success) {
+    try {
+      const response = await fetch("/api/account/session", { cache: "no-store" });
+      if (response.status === 401) {
+        signedIn.hidden = true;
+        signedOut.hidden = false;
+        const failedSignIn = new URLSearchParams(location.search).has("error");
+        message(success || (failedSignIn ? "Sign-in could not be completed. Try again." : ""));
+        return;
+      }
+      if (!response.ok) throw new Error("Account unavailable");
+      const { account, grants } = await response.json();
+      document.querySelector("#account-name").textContent = account.name || account.email || "Fieldnote account";
+      const email = document.querySelector("#account-email");
+      email.textContent = account.name ? account.email || "" : "";
+      email.hidden = !email.textContent;
+      connectionList.replaceChildren(...grants.map(connectionRow));
+      document.querySelector("#no-connections").hidden = grants.length > 0;
+      const url = response.headers.get("X-Fieldnote-MCP-URL");
+      endpoint.hidden = !url;
+      document.querySelector("#mcp-url").textContent = url || "";
+      signedOut.hidden = true;
+      signedIn.hidden = false;
+      message(success || "");
+    } catch {
+      message("Fieldnote accounts are temporarily unavailable. Reload to try again.");
+    }
+  }
+
+  signOut.addEventListener("click", async () => {
+    signOut.disabled = true;
+    try {
+      await mutate("logout", {});
+      await load("Signed out.");
+      if (!signedOut.hidden) signedOut.querySelector("a").focus();
+    } catch {
+      message("Could not sign out. Try again.");
+    } finally {
+      signOut.disabled = false;
+    }
+  });
+
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(document.querySelector("#mcp-url").textContent);
+      message("MCP URL copied.");
+    } catch {
+      message("Could not copy the URL. Select and copy it directly.");
+    }
+  });
+
+  void load();
+}

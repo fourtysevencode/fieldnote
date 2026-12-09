@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Fieldnote is a local-first Markdown notebook for macOS with optional sync and ChatGPT access." />
+    <meta name="theme-color" content="#111511" />
+    <title>Fieldnote — A notebook for macOS</title>
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="site-header">
+      <div class="container header-content">
+        <a href="/" class="brand"><span class="brand-mark" aria-hidden="true">#</span>Fieldnote</a>
+        <nav aria-label="Main navigation">
+          <a class="header-link" href="/account">Account <span aria-hidden="true">→</span></a>
+        </nav>
+      </div>
+    </header>
+    <main id="content" tabindex="-1"></main>
+    <footer class="site-footer">
+      <div class="container footer-content">
+        <a href="/" class="brand"><span class="brand-mark" aria-hidden="true">#</span>Fieldnote</a>
+        <a href="https://github.com/fourtysevencode/fieldnote">Source on GitHub <span aria-hidden="true">→</span></a>
+      </div>
+    </footer>
+    <template id="landing">
+      <div class="container">
+        <section class="hero" aria-labelledby="hero-title">
+          <p class="eyebrow">A NOTEBOOK FOR MACOS</p>
+          <h1 id="hero-title">A place for<br />what you <em>keep.</em></h1>
+          <p class="hero-copy">Write in Markdown, organize notes in channels, and find them with a keystroke. Your library lives on your Mac, with cloud sync when you want it.</p>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/fourtysevencode/fieldnote/releases/latest">Download for Mac <span aria-hidden="true">↓</span></a>
+            <a class="button secondary" href="/account">Open account <span aria-hidden="true">→</span></a>
+          </div>
+        </section>
+        <figure class="product">
+          <img src="/fieldnote.webp" width="1800" height="1184" alt="Fieldnote showing its channel list and a Markdown note in Live mode, with the preview beside the editor." fetchpriority="high" />
+          <figcaption>Fieldnote in Live mode</figcaption>
+        </figure>
+        <section class="workflow" aria-label="Using Fieldnote">
+          <article>
+            <h2>Write offline.</h2>
+            <p>Search, edit, and browse your full library with or without a connection.</p>
+          </article>
+          <article>
+            <h2>Pick up on another Mac.</h2>
+            <p>Turn on sync in Fieldnote’s settings to carry your library across your Macs.</p>
+          </article>
+          <article>
+            <h2>Share selected channels.</h2>
+            <p>Connect ChatGPT to the channels you choose. Manage access from your account.</p>
+          </article>
+        </section>
+      </div>
+    </template>
+    <template id="account">
+      <div class="container account-page">
+        <section class="account-heading" aria-labelledby="account-title">
+          <h1 id="account-title">Your account</h1>
+          <p>Manage the connections that can access your synced Fieldnote library.</p>
+        </section>
+        <p class="notice" id="account-status" role="status">Checking your session…</p>
+        <section class="panel" id="signed-out" hidden aria-labelledby="sign-in-title">
+          <h2 id="sign-in-title">Sign in to Fieldnote</h2>
+          <p>Use the same Google account you use in the Mac app.</p>
+          <a class="button primary" href="/api/account/login">Continue with Google <span aria-hidden="true">→</span></a>
+        </section>
+        <div id="signed-in" hidden>
+          <section class="panel identity" aria-label="Signed-in account">
+            <div><h2 id="account-name"></h2><p id="account-email"></p></div>
+            <button class="button secondary" id="sign-out" type="button">Sign out</button>
+          </section>
+          <section class="panel" aria-labelledby="connections-title">
+            <h2 id="connections-title">Connected apps</h2>
+            <p>Use the ChatGPT app setup to choose which channels to share. Disconnect here to end its access.</p>
+            <ul class="connections" id="connections"></ul>
+            <p id="no-connections" class="empty" hidden>No apps are connected.</p>
+          </section>
+          <section class="panel" aria-labelledby="connect-title">
+            <h2 id="connect-title">Connect ChatGPT</h2>
+            <p>Add Fieldnote as an OAuth app in ChatGPT’s Developer Mode, then sign in and approve access to your selected channels.</p>
+            <div class="endpoint" id="endpoint" hidden>
+              <code id="mcp-url"></code>
+              <button class="button secondary" id="copy-endpoint" type="button">Copy URL</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </template>
+  </body>
+</html>
