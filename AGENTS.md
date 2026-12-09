@@ -24,3 +24,10 @@ GitHub releases used by the updater need both `Fieldnote-macOS-<version>.zip` an
 - Keep Quick Search available with ⌘K, including arrow-key navigation and Return to open a result. Test keyboard focus and dismissal when changing dialogs. Preserve the current fonts, left-side live Markdown preview, and borderless True Black styling. Apply the saved theme before the first window appears.
 - Keep regular builds on the same `~/Documents/Fieldnote` library and settings. Preserve legacy migration and the saved Local MCP preference across upgrades. Run tests with disposable data. The local smoke test uses a test bundle identifier and temporary libraries.
 - Keep Local MCP on the private local transport and retain the manual and client registration flows. Online MCP starts explicitly and defaults to read-only sharing of selected channels outside Trash. Require confirmation for each Full Access session and revoke the token when any session stops. Use synthetic notes when testing remote connections or capturing screenshots. Keep library contents and credentials out of commits and release assets.
+
+## Cloud sync and hosted MCP
+
+- Keep the Mac library complete and usable offline. Cloud sync is opt-in. Preserve pending local changes during snapshot recovery and require an explicit local deletion before removing a cloud record.
+- `cloud/` contains the Cloudflare Worker, D1 migrations, OAuth server, and hosted MCP. Run `npm ci && npm run typecheck && npm test` there. Hosted MCP starts with selected-channel read access. Verify revocation, token audience separation, and revision checks for explicitly approved edits.
+- `web/` is the Vercel project root. Run `npm ci && npm test && npm run build` there. Set the server-side `FIELDNOTE_WORKER_ORIGIN` to the deployed Worker before testing account routes. Use stable production origins for the Google OAuth callbacks. See [Fieldnote Cloud deployment](docs/cloud.md) for provisioning and verification.
+- A temporary anonymous Vercel deployment can verify frontend delivery. An authenticated Vercel project and deployed Worker are required to verify the production account and ChatGPT flows.
