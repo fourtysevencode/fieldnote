@@ -42,12 +42,14 @@ function startAccount() {
     const button = document.createElement("button");
     name.textContent = grant.clientName || "Connected app";
     const count = grant.channels?.length ?? 0;
-    const level = grant.mode === "full"
-      ? "Full access"
-      : `Read only · ${count} ${count === 1 ? "channel" : "channels"}`;
+    const scope = `${count} ${count === 1 ? "channel" : "channels"}`;
+    const writeExpiry = new Date(grant.writeExpiresAt);
+    const level = grant.mode === "edit" && Number.isFinite(writeExpiry.getTime())
+      ? `${scope} · Edit until ${writeExpiry.toLocaleString()}`
+      : `${scope} · Read only`;
     const expiry = new Date(grant.expiresAt);
     summary.textContent = Number.isFinite(expiry.getTime())
-      ? `${level} · Expires ${expiry.toLocaleDateString()}`
+      ? `${level} · Connection ends ${expiry.toLocaleDateString()}`
       : level;
     button.className = "button secondary";
     button.type = "button";

@@ -49,7 +49,7 @@ The registration formats follow the client documentation. [Claude Code](https://
 
 ## Cloud Sync
 
-Cloud-enabled builds can sign in under **Settings → Cloud Account** to sync a library while keeping the full copy on the Mac. Hosted ChatGPT access uses the account’s synced copy. See the [Fieldnote Cloud guide](docs/cloud.md) for deployment and setup.
+Cloud-enabled builds can sign in under **Settings → Account and Sync…** to sync a library while keeping the full copy on the Mac. Hosted ChatGPT access uses the account’s synced copy. See the [Fieldnote Cloud guide](docs/cloud.md) for deployment and setup.
 
 ## Online MCP
 

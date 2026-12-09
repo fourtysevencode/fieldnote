@@ -2,7 +2,9 @@
 
 Fieldnote keeps the full working library in `~/Documents/Fieldnote`. Signing in and enabling Cloud Sync uploads the local library, including Trash, and downloads the account’s existing library. The sync API sends revised fields and Markdown patches after the initial transfer. The Mac can keep editing offline while sync waits for a connection. Appearance, window state, and the Local MCP preference are stored on the Mac.
 
-The hosted MCP endpoint reads synced Markdown, which Fieldnote stores server-side. A ChatGPT connection can remain active with the Mac closed. Channel access is granted explicitly and can be revoked in the web account dashboard. The existing Local MCP and temporary online sharing remain available from the Mac.
+The hosted MCP endpoint reads synced Markdown, which Fieldnote stores server-side. A ChatGPT connection can remain active with the Mac closed. Channel access is read-only by default. Users can explicitly let a client edit the Markdown of selected channels for up to an hour and revoke the connection in the web account dashboard. The existing Local MCP and temporary online sharing remain available from the Mac.
+
+For the pilot, keep the Google client in testing mode with a small cohort and monitor Worker, D1 and OAuth KV usage. Cloud sync supports Markdown bodies up to 768 KiB per channel. The account’s active change log retains up to 256 events. Permanent deletion removes the note’s earlier bodies from the active sync history. Cloudflare database recovery can retain earlier data for its Time Travel window.
 
 ## Deploy the pilot
 
@@ -40,7 +42,7 @@ Use a stable Vercel production origin and a stable Cloudflare Workers origin. Re
    npx wrangler secret delete NATIVE_BOOTSTRAP_TOKEN
    ```
 
-   Save the returned public `clientId`. Enter the Worker origin and client ID under **Fieldnote → Settings → Cloud Account**, or set `FIELDNOTE_CLOUD_URL` and `FIELDNOTE_OAUTH_CLIENT_ID` when running `./build.sh` to bundle them with a signed build.
+   Save the returned public `clientId`. Enter the Worker origin and client ID under **Fieldnote → Settings → Account and Sync…**, or set `FIELDNOTE_CLOUD_URL` and `FIELDNOTE_OAUTH_CLIENT_ID` when running `./build.sh` to bundle them with a signed build.
 5. Sign in from a cloud-enabled Mac build and sync a disposable channel. At the Vercel `/account` page, sign in with the same Google account and copy the MCP URL. Add it as an OAuth app in ChatGPT’s Developer Mode on an eligible account, approve the disposable channel, and test a read after quitting the Mac app. Then disconnect it from the dashboard and verify access ends.
 
 ## Local checks
