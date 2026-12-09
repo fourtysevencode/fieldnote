@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { after, before, test } from "node:test";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { AuthStore, digest, randomToken } from "../src/auth-store.ts";
+import { grantDuration, mcpScope, mcpWriteScope, nativeRedirect, syncScope } from "../src/environment.ts";
+import type { Env } from "../src/environment.ts";
+import { NoteStore } from "../src/store.ts";
+import { applyMigrations } from "./migrations.ts";
+
+const origin = "http://127.0.0.1:8787";
+const frontend = "https://fieldnote.example";
+const callback = "https://mcp-client.example/oauth/callback";
+let simulator: Miniflare;
+let env: Env;
+let store: AuthStore;
+const bootstrapToken = randomToken();
+
+before(async () => {
+  const entry = fileURLToPath(new URL("./worker-harness.ts", import.meta.url));
+  const bundle = await build({
+    entryPoints: [entry], bundle: true, write: false, format: "esm", target: "es2024",
+    external: ["cloudflare:*"], conditions: ["workerd", "worker", "browser"],
+  });
+  simulator = new Miniflare(convertV4MiniflareOptions({
+    name: "fieldnote-oauth",
+    modules: true,
+    script: bundle.outputFiles[0].text,
+    d1Databases: ["DB"],
+    kvNamespaces: ["OAUTH_KV"],
+    compatibilityDate: "2026-12-09",
+    compatibilityFlags: ["global_fetch_strictly_public"],
+    bindings: {
+      WORKER_ORIGIN: origin, FRONTEND_ORIGIN: frontend, GOOGLE_CLIENT_ID: "test-google-client",
+      GOOGLE_CLIENT_SECRET: "test-google-secret", NATIVE_BOOTSTRAP_TOKEN: bootstrapToken,
+    },
+  }));
+  env = {
+    DB: await simulator.getD1Database("DB") as unknown as D1Database,
+    OAUTH_KV: await simulator.getKVNamespace("OAUTH_KV") as unknown as KVNamespace,
+    WORKER_ORIGIN: origin,
+    FRONTEND_ORIGIN: frontend,
+    GOOGLE_CLIENT_ID: "test-google-client",
+    GOOGLE_CLIENT_SECRET: "test-google-secret",
+    NATIVE_BOOTSTRAP_TOKEN: bootstrapToken,
+  };
+  await applyMigrations(env.DB);
+  store = new AuthStore(env.DB);
+});
+
+after(async () => simulator?.dispose());
+
+async function call(path: string, init?: RequestInit): Promise<Response> {
+  const options = { ...init, redirect: "manual" } as Parameters<Miniflare["dispatchFetch"]>[1];
+  return await simulator.dispatchFetch(`${origin}${path}`, options) as unknown as Response;
+}
+
+async function issueToken(userId: string, clientId: string, redirectUri: string, scope: string, resource: string, grantId?: string) {
+  const verifier = randomToken();
+  const params = {
+    client_id: clientId, redirect_uri: redirectUri, resource, scope, response_type: "code",
+    code_challenge: await digest(verifier), code_challenge_method: "S256", state: randomToken(),
+  };
+  const start = await call("/__test/code", {
+    method: "POST", body: JSON.stringify({ params, userId, scope: [scope], grantId }),
+  });
+  assert.equal(start.status, 200, await start.clone().text());
+  const completion = await start.json<{ redirectTo: string }>();
+  const code = new URL(completion.redirectTo).searchParams.get("code");
+  assert.ok(code);
+  const exchangeParams = {
+    grant_type: "authorization_code", code, client_id: clientId, redirect_uri: redirectUri,
+    resource, code_verifier: verifier,
+  };
+  const response = await call("/oauth/token", { method: "POST", body: new URLSearchParams(exchangeParams) });
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json<{ access_token: string; refresh_token: string }>();
+}
+
+async function createNote(account: string, title: string, body: string, trashed = false) {
+  const id = randomUUID();
+  const created = new Date().toISOString();
+  const change = await new NoteStore(env.DB, account).apply({
+    mutationId: randomUUID(), id, kind: "channel", baseRevision: 0,
+    fields: { title, body, trashed, created, updated: created, tags: ["test"], pinned: false, folderID: null },
+  });
+  assert.equal(change.status, "applied", JSON.stringify(change));
+  return id;
+}
+
+async function mcp(token: string, method: string, params?: unknown) {
+  return call("/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+}
+
+test("the Worker advertises its canonical MCP resource and challenges unauthenticated clients", async () => {
+  const unauthorized = await call("/mcp", { method: "POST" });
+  assert.equal(unauthorized.status, 401);
+  assert.match(unauthorized.headers.get("WWW-Authenticate") ?? "", /oauth-protected-resource\/mcp/);
+  const metadata = await call("/.well-known/oauth-protected-resource/mcp");
+  assert.equal(metadata.status, 200);
+  const exposed = await metadata.json<{ resource: string }>();
+  assert.equal(exposed.resource, `${origin}/mcp`);
+  const authorization = await call("/.well-known/oauth-authorization-server");
+  assert.equal(authorization.status, 200);
+  const provider = await authorization.json<{ token_endpoint: string; client_id_metadata_document_supported: boolean }>();
+  assert.equal(provider.token_endpoint, `${origin}/oauth/token`);
+  assert.equal(provider.client_id_metadata_document_supported, true);
+});
+
+test("native account and sync work with a PKCE token and reject it at MCP", async () => {
+  const identity = await store.upsertAccount("native-account", "native@example.test", "Native");
+  assert.ok(identity);
+  const provision = await call("/internal/native-client", {
+    method: "POST", headers: { Authorization: `Bearer ${env.NATIVE_BOOTSTRAP_TOKEN}` },
+  });
+  assert.equal(provision.status, 200);
+  const { clientId } = await provision.json<{ clientId: string }>();
+  const launched = await call(`/authorize?${new URLSearchParams({
+    client_id: clientId, redirect_uri: nativeRedirect, resource: `${origin}/api/v1`,
+    scope: syncScope, response_type: "code", code_challenge: await digest(randomToken()), code_challenge_method: "S256",
+  })}`);
+  assert.equal(launched.status, 200, await launched.clone().text());
+  assert.equal(launched.headers.get("Referrer-Policy"), "strict-origin");
+  assert.match(await launched.text(), /Continue with Google/);
+
+  const tokens = await issueToken(identity.id, clientId, nativeRedirect, syncScope, `${origin}/api/v1`);
+  const headers = { Authorization: `Bearer ${tokens.access_token}` };
+  const result = await call("/api/v1/account", { headers });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { id: identity.id, label: "native@example.test" });
+  const sync = await call("/api/v1/sync?cursor=0", { headers });
+  assert.equal(sync.status, 200, await sync.clone().text());
+  const snapshot = await call("/api/v1/sync/snapshot", { headers });
+  assert.equal(snapshot.status, 200, await snapshot.clone().text());
+  assert.equal((await mcp(tokens.access_token, "tools/list")).status, 401);
+  const revoked = await call("/oauth/token", { method: "POST", body: new URLSearchParams({
+    token: tokens.refresh_token, token_type_hint: "refresh_token", client_id: clientId,
+  }) });
+  assert.equal(revoked.status, 200);
+  assert.equal((await call("/api/v1/account", { headers })).status, 401);
+});
+
+test("hosted MCP reads only live selected notes and stops after account revocation", async () => {
+  const account = await store.upsertAccount("mcp-account", null, "Account");
+  const other = await store.upsertAccount("other-account", null, "Other");
+  assert.ok(account && other);
+  const shared = await createNote(account.id, "Shared", "Shared Markdown 📓");
+  const hidden = await createNote(account.id, "Private", "private");
+  const trash = await createNote(account.id, "Trash", "trashed", true);
+  const unrelated = await createNote(other.id, "Other account", "unrelated account");
+  const grantId = randomUUID();
+  await store.createGrant(account.id, {
+    id: grantId, clientName: "Test client", channels: [shared, trash, unrelated],
+    expiresAt: Date.now() + grantDuration * 1000, writeExpiresAt: null,
+  });
+  const registration = await call("/__test/client", {
+    method: "POST", body: JSON.stringify({ clientName: "Test client", redirectUri: callback }),
+  });
+  assert.equal(registration.status, 200, await registration.clone().text());
+  const client = await registration.json<{ clientId: string }>();
+  const { access_token } = await issueToken(account.id, client.clientId, callback, mcpScope, `${origin}/mcp`, grantId);
+
+  assert.equal((await call("/api/v1/account", { headers: { Authorization: `Bearer ${access_token}` } })).status, 401);
+  assert.equal((await mcp(access_token, "initialize", {
+    protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" },
+  })).status, 200);
+  const declarations = await mcp(access_token, "tools/list");
+  assert.equal(declarations.status, 200, await declarations.clone().text());
+  const available = (await declarations.json<{ result: { tools: { name: string; securitySchemes: unknown }[] } }>()).result.tools;
+  assert.deepEqual(available.map(tool => tool.name).sort(), [
+    "fieldnote_list_channels", "fieldnote_read_channel", "fieldnote_search_channels",
+  ]);
+  assert.deepEqual(available[0].securitySchemes, [{ type: "oauth2", scopes: [mcpScope] }]);
+  const list = await mcp(access_token, "tools/call", { name: "fieldnote_list_channels", arguments: {} });
+  const listBody = await list.text();
+  assert.match(listBody, /Shared/);
+  assert.doesNotMatch(listBody, /Private|Trash|Other account/);
+  const read = await mcp(access_token, "tools/call", {
+    name: "fieldnote_read_channel", arguments: { channel_id: shared },
+  });
+  assert.match(await read.text(), /Shared Markdown 📓/);
+  for (const channel_id of [hidden, trash, unrelated]) {
+    const rejected = await mcp(access_token, "tools/call", {
+      name: "fieldnote_read_channel", arguments: { channel_id },
+    });
+    assert.match(await rejected.text(), /Channel is unavailable/);
+  }
+  const session = await store.createSession(account.id, 600);
+  const revokeHeaders = { "Content-Type": "application/json", Cookie: `__Host-fieldnote_session=${session}` };
+  const incorrectOrigin = await call("/account/revoke", {
+    method: "POST", headers: { ...revokeHeaders, Origin: "https://evil.example" }, body: JSON.stringify({ id: grantId }),
+  });
+  assert.equal(incorrectOrigin.status, 403);
+  const revoke = await call("/account/revoke", {
+    method: "POST", headers: { ...revokeHeaders, Origin: frontend }, body: JSON.stringify({ id: grantId }),
+  });
+  assert.equal(revoke.status, 204);
+  assert.equal((await mcp(access_token, "tools/list")).status, 401);
+});
+
+test("explicit selected-channel edit consent adds a short-lived scope to a read discovery flow", async () => {
+  const account = await store.upsertAccount("mcp-edit-account", null, "Owner");
+  assert.ok(account);
+  const shared = await createNote(account.id, "Shared edit", "Read 📓 before");
+  const hidden = await createNote(account.id, "Private edit", "Do not touch");
+  const registration = await call("/__test/client", {
+    method: "POST", body: JSON.stringify({ clientName: "Edit test", redirectUri: callback }),
+  });
+  assert.equal(registration.status, 200);
+  const { clientId } = await registration.json<{ clientId: string }>();
+  const verifier = randomToken();
+  const resource = `${origin}/mcp`;
+  const params = {
+    client_id: clientId, redirect_uri: callback, resource, scope: mcpScope, response_type: "code",
+    code_challenge: await digest(verifier), code_challenge_method: "S256", state: randomToken(),
+  };
+  // Begin from the account identity already verified by the upstream Google login.
+  const prepare = await call("/__test/share", {
+    method: "POST", body: JSON.stringify({ params, accountId: account.id, ids: [shared, hidden] }),
+  });
+  assert.equal(prepare.status, 200);
+  const { state } = await prepare.json<{ state: string }>();
+  const consent = await call("/authorize/share", {
+    method: "POST", headers: { Origin: origin, Cookie: `__Host-fieldnote_share=${state}` },
+    body: new URLSearchParams({ state, channel: shared, decision: "allow", allow_edits: "yes" }),
+  });
+  assert.equal(consent.status, 303, await consent.clone().text());
+  const code = new URL(consent.headers.get("Location")!).searchParams.get("code");
+  assert.ok(code);
+  const exchange = await call("/oauth/token", {
+    method: "POST", body: new URLSearchParams({
+      grant_type: "authorization_code", code, client_id: clientId, redirect_uri: callback,
+      resource, code_verifier: verifier,
+    }),
+  });
+  assert.equal(exchange.status, 200, await exchange.clone().text());
+  const { access_token, scope } = await exchange.json<{ access_token: string; scope: string }>();
+  assert.ok(scope.split(" ").includes(mcpWriteScope));
+  const tools = await mcp(access_token, "tools/list");
+  assert.match(await tools.text(), /fieldnote_update_channel/);
+  const editing = { channel_id: shared, expected_revision: "1", find: "before", replace: "after" };
+  const write = await mcp(access_token, "tools/call", { name: "fieldnote_update_channel", arguments: editing });
+  assert.match(await write.text(), /"revision":"2"/);
+  const stored = await new NoteStore(env.DB, account.id).get("channel", shared);
+  assert.equal(stored?.value?.body, "Read 📓 after");
+  const feed = await new NoteStore(env.DB, account.id).changes(0);
+  assert.deepEqual(feed.changes.at(-1)?.bodyPatch, { start: 10, deleteCount: 6, insert: "after" });
+  const stale = await mcp(access_token, "tools/call", { name: "fieldnote_update_channel", arguments: editing });
+  assert.match(await stale.text(), /This channel changed/);
+  const forbidden = await mcp(access_token, "tools/call", {
+    name: "fieldnote_update_channel", arguments: { channel_id: hidden, expected_revision: "1", markdown: "No" },
+  });
+  assert.match(await forbidden.text(), /unavailable/);
+
+  await env.DB.prepare("UPDATE auth_mcp_grants SET write_expires_at = 0 WHERE account_id = ?").bind(account.id).run();
+  const expiredTools = await mcp(access_token, "tools/list");
+  assert.doesNotMatch(await expiredTools.text(), /fieldnote_update_channel/);
+  const expiredEdit = await mcp(access_token, "tools/call", {
+    name: "fieldnote_update_channel", arguments: { ...editing, expected_revision: "2" },
+  });
+  assert.match(await expiredEdit.text(), /no current edit permission/);
+  const stillReadable = await mcp(access_token, "tools/call", {
+    name: "fieldnote_read_channel", arguments: { channel_id: shared },
+  });
+  assert.match(await stillReadable.text(), /Read 📓 after/);
+});

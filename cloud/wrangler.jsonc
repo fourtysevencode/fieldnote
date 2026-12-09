@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fieldnote-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["23 3 * * *"] },
+  "vars": {
+    "WORKER_ORIGIN": "http://127.0.0.1:8787",
+    "FRONTEND_ORIGIN": "http://localhost:3000"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fieldnote", "database_id": "00000000-0000-4000-8000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }
+  ]
+}
