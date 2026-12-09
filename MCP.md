@@ -2,6 +2,10 @@
 
 Use the **MCP** menu in Fieldnote’s menu bar to open setup, toggle Local MCP, or stop an online session.
 
+## Hosted ChatGPT access
+
+Sync the channels you want to share, then use the MCP URL shown on your Fieldnote account page. Add it as an OAuth app in ChatGPT’s Developer Mode and approve the channels you want to share. Manage or disconnect the connection from your account. See the [Fieldnote Cloud guide](docs/cloud.md) to deploy and test this setup.
+
 ## Online MCP
 
 1. Open **Fieldnote → Settings → Online MCP** and choose an access level.

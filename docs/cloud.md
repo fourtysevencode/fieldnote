@@ -1,0 +1,50 @@
+# Fieldnote Cloud
+
+Fieldnote keeps the full working library in `~/Documents/Fieldnote`. Signing in and enabling Cloud Sync uploads the local library, including Trash, and downloads the account’s existing library. The sync API sends revised fields and Markdown patches after the initial transfer. The Mac can keep editing offline while sync waits for a connection. Appearance, window state, and the Local MCP preference are stored on the Mac.
+
+The hosted MCP endpoint reads synced Markdown, which Fieldnote stores server-side. A ChatGPT connection can remain active with the Mac closed. Channel access is granted explicitly and can be revoked in the web account dashboard. The existing Local MCP and temporary online sharing remain available from the Mac.
+
+## Deploy the pilot
+
+Use a stable Vercel production origin and a stable Cloudflare Workers origin. Register the exact origins before running the OAuth smoke check. Keep the Google credentials and bootstrap token in managed secrets.
+
+1. In Vercel, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). Set the server-side environment variable `FIELDNOTE_WORKER_ORIGIN` to the Worker HTTPS origin. Use the canonical production frontend URL for Google callbacks.
+2. Install the Worker dependencies, then create the production D1 database and KV namespace.
+
+   ```sh
+   cd cloud
+   npm ci
+   npx wrangler d1 create fieldnote
+   npx wrangler kv namespace create OAUTH_KV
+   ```
+
+   Set the returned binding IDs in [cloud/wrangler.jsonc](../cloud/wrangler.jsonc). Replace `WORKER_ORIGIN` and `FRONTEND_ORIGIN` with their canonical production HTTPS origins. Apply the migrations and deploy from `cloud/`.
+
+   ```sh
+   npx wrangler d1 migrations apply fieldnote --remote
+   npx wrangler deploy
+   ```
+
+3. Create a Google OAuth **Web application** client for the pilot. Register these authorized redirect URIs, replacing the origins with the deployed values.
+
+   - `https://<frontend>/api/account/callback`
+   - `https://<worker>/oauth/google/callback`
+
+   Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with `npx wrangler secret put <NAME>`. Add pilot testers to the Google consent screen if the client is in testing mode.
+4. Generate a one-time bootstrap token and set the Worker secret `NATIVE_BOOTSTRAP_TOKEN` using `wrangler secret put`. Set the matching `FIELDNOTE_BOOTSTRAP_TOKEN` and the Worker’s `FIELDNOTE_WORKER_ORIGIN` in your shell for this request.
+
+   ```sh
+   curl -fsS -X POST \
+     -H "Authorization: Bearer ${FIELDNOTE_BOOTSTRAP_TOKEN:?}" \
+     "${FIELDNOTE_WORKER_ORIGIN:?}/internal/native-client"
+   npx wrangler secret delete NATIVE_BOOTSTRAP_TOKEN
+   ```
+
+   Save the returned public `clientId`. Enter the Worker origin and client ID under **Fieldnote → Settings → Cloud Account**, or set `FIELDNOTE_CLOUD_URL` and `FIELDNOTE_OAUTH_CLIENT_ID` when running `./build.sh` to bundle them with a signed build.
+5. Sign in from a cloud-enabled Mac build and sync a disposable channel. At the Vercel `/account` page, sign in with the same Google account and copy the MCP URL. Add it as an OAuth app in ChatGPT’s Developer Mode on an eligible account, approve the disposable channel, and test a read after quitting the Mac app. Then disconnect it from the dashboard and verify access ends.
+
+## Local checks
+
+Run `npm ci && npm test && npm run typecheck` in `cloud/`, then `npm ci && npm test && npm run build` in `web/`. For local development, use `npx wrangler d1 migrations apply fieldnote --local` before starting the Worker. From `web/`, start Vite with `FIELDNOTE_WORKER_ORIGIN=http://127.0.0.1:8787 npm run dev -- --host localhost --port 3000`. Real Google OAuth callbacks should be tested on the deployed HTTPS origins.
+
+On macOS, run `./build.sh`, `python3 Tests/smoke.py`, and `python3 Tests/online_smoke.py`. Use disposable libraries for sync testing. Test a second Mac, edits made offline, retries after interruption, Trash, and revoking a hosted grant.

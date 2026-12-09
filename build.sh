@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app="${1:-$PWD/build/Fieldnote.app}"
 architecture="${FIELDNOTE_ARCH:-$(uname -m)}"
+cloudURL="${FIELDNOTE_CLOUD_URL:-}"
+cloudClient="${FIELDNOTE_OAUTH_CLIENT_ID:-}"
+if [[ -n "$cloudURL$cloudClient" && ( "$cloudURL" != https://* || -z "$cloudClient" ) ]]; then
+    printf 'Set FIELDNOTE_CLOUD_URL to an HTTPS origin and FIELDNOTE_OAUTH_CLIENT_ID to its public client ID.\n' >&2
+    exit 2
+fi
 sdk="${FIELDNOTE_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
 mkdir -p build "$app/Contents/MacOS" "$app/Contents/Resources"
 configuration="$PWD/build/cmark"
@@ -57,6 +63,10 @@ else
     cp "build/$architecture/Fieldnote" "$app/Contents/MacOS/Fieldnote"
 fi
 cp Resources/Info.plist "$app/Contents/"
+if [[ -n "$cloudURL" ]]; then
+    plutil -insert FieldnoteCloudURL -string "$cloudURL" "$app/Contents/Info.plist"
+    plutil -insert FieldnoteOAuthClientID -string "$cloudClient" "$app/Contents/Info.plist"
+fi
 cp Resources/Fieldnote.icns Resources/UpdateSigningKey.txt "$vendor/COPYING" "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 printf '\nBuilt %s\n' "$app"

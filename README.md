@@ -47,6 +47,10 @@ For a different chatbot, open **Fieldnote → Settings → Manual Setup**. Choos
 
 The registration formats follow the client documentation. [Claude Code](https://code.claude.com/docs/en/mcp) · [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) · [Codex](https://developers.openai.com/codex/mcp) · [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
 
+## Cloud Sync
+
+Cloud-enabled builds can sign in under **Settings → Cloud Account** to sync a library while keeping the full copy on the Mac. Hosted ChatGPT access uses the account’s synced copy. See the [Fieldnote Cloud guide](docs/cloud.md) for deployment and setup.
+
 ## Online MCP
 
 In **Settings → Online MCP**, start a **Read Only** session for selected channels or confirm **Full Access** to let a remote client read and manage channels and servers across your entire Fieldnote library. Both modes support a temporary Cloudflare link or your own HTTPS proxy. **Stop Sharing** revokes the session token. See the [MCP setup guide](MCP.md) for client configuration and examples.
