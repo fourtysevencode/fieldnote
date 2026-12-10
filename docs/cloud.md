@@ -8,9 +8,9 @@ For the pilot, keep the Google client in testing mode with a small cohort and mo
 
 ## Deploy the pilot
 
-Use a stable Vercel production origin and a stable Cloudflare Workers origin. Register the exact origins before running the OAuth smoke check. Keep the Google credentials and bootstrap token in managed secrets.
+The Vercel production origin is `https://fieldnote.ronakbuilds.tech`. Use it as the Worker’s `FRONTEND_ORIGIN` and register `https://fieldnote.ronakbuilds.tech/api/account/callback` as the frontend Google OAuth redirect URI. Use a stable Cloudflare Workers origin for the API and reserve its exact HTTPS URL before registering the Worker callback. Keep the Google credentials and bootstrap token in managed secrets.
 
-1. In Vercel, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). Set the server-side environment variable `FIELDNOTE_WORKER_ORIGIN` to the Worker HTTPS origin. Use the canonical production frontend URL for Google callbacks.
+1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). After deploying the Worker, set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
 2. Install the Worker dependencies, then create the production D1 database and KV namespace.
 
    ```sh
