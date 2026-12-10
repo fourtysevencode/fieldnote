@@ -48,7 +48,7 @@ const readTools = [
 ].map(tool => ({ ...tool, write: false }));
 const editTool = {
   name: "fieldnote_update_channel", schema: edit, write: true,
-  description: "Edit Markdown in a shared Fieldnote channel after reading it. Supply its latest expected_revision and either markdown or a unique exact find and replace.",
+  description: "Edit Markdown in a shared Fieldnote channel with active Read and write access. Read the channel first, then supply its latest expected_revision and either markdown or a unique exact find and replace.",
 };
 
 function toolDeclaration({ name, schema, description, write }: typeof readTools[number] | typeof editTool) {
@@ -97,7 +97,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
   const canEdit = () => scopes.includes(mcpScope) && (grant.writeExpiresAt ?? 0) > Date.now();
   const all = grant.channels.includes(allChannels);
   const allowedIDs = new Set(grant.channels.map((id) => id.toLowerCase()));
-  const server = new Server({ name: "fieldnote", title: "Fieldnote", version: "1.0.0" }, {
+  const server = new Server({ name: "fieldnote", title: "Fieldnote", version: "1.1.0" }, {
     capabilities: { tools: {}, resources: {} },
     instructions: "Fieldnote Online provides access to synced Markdown according to the connection’s current permissions.",
   });
@@ -119,8 +119,9 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
     return { channels: rows.slice(0, limit).map(channelSummary), next_offset: rows.length > limit ? offset + limit : null };
   }
 
+  // Keep discovery stable because clients cache it. The live grant authorizes each edit.
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: (canEdit() ? [...readTools, editTool] : readTools).map(toolDeclaration),
+    tools: [...readTools, editTool].map(toolDeclaration),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
@@ -142,7 +143,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
         return toolResult({ channel: { ...channelSummary(record), revision: String(record.revision), start, ...content } });
       }
       case "fieldnote_update_channel": {
-        if (!canEdit()) return toolError("This connection has no current edit permission.");
+        if (!canEdit()) return toolError("This connection has no current edit permission. To allow edits, update its Read and write access in your Fieldnote account.");
         const parsed = edit.safeParse(params.arguments);
         if (!parsed.success) return toolError("Invalid channel edit parameters.");
         const input = parsed.data;

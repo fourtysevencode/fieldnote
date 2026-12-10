@@ -96,7 +96,7 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
       const { mode, scope, channels, duration } = payload;
       const seconds = writeDuration(duration);
       if ((mode !== "read" && mode !== "write") || (scope !== "all" && scope !== "selected") ||
-          (mode === "write" && seconds === undefined) || !Array.isArray(channels) || channels.length > 100) {
+          (mode === "write" && duration !== "keep" && seconds === undefined) || !Array.isArray(channels) || channels.length > 100) {
         return new Response(null, { status: 400, headers: noStore });
       }
       const notes = new NoteStore(env.DB, account.id);
@@ -108,9 +108,9 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
         const allowed = await notes.list("channel", 100, "", { channelIds: selected, nonTrash: true, summaryOnly: true });
         if (allowed.length !== selected.length) return new Response(null, { status: 400, headers: noStore });
       }
-      const deadline = mode === "write" ? Date.now() + seconds! * 1000 : null;
+      const deadline = mode === "write" ? (duration === "keep" ? "keep" : Date.now() + seconds! * 1000) : null;
       const changed = await store.changeGrant(account.id, id, scope === "all" ? [allChannels] : selected, deadline);
-      return new Response(null, { status: changed ? 204 : 404, headers: noStore });
+      return new Response(null, { status: changed ? 204 : deadline === "keep" ? 409 : 404, headers: noStore });
     }
     await store.revokeGrant(account.id, id);
     return new Response(null, { status: 204, headers: noStore });

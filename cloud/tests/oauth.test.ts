@@ -146,7 +146,7 @@ test("native account and sync work with a PKCE token and reject it at MCP", asyn
   assert.equal((await call("/api/v1/account", { headers })).status, 401);
 });
 
-test("hosted MCP reads only live selected notes and stops after account revocation", async () => {
+test("hosted MCP keeps tool discovery stable while scope, write access, and revocation take effect", async () => {
   const account = await store.upsertAccount("mcp-account", null, "Account");
   const other = await store.upsertAccount("other-account", null, "Other");
   assert.ok(account && other);
@@ -170,13 +170,25 @@ test("hosted MCP reads only live selected notes and stops after account revocati
   assert.equal((await mcp(access_token, "initialize", {
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" },
   })).status, 200);
-  const declarations = await mcp(access_token, "tools/list");
-  assert.equal(declarations.status, 200, await declarations.clone().text());
-  const available = (await declarations.json<{ result: { tools: { name: string; securitySchemes: unknown }[] } }>()).result.tools;
+  async function discoveredTools() {
+    const response = await mcp(access_token, "tools/list");
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json<{ result: { tools: { name: string; securitySchemes: unknown }[] } }>()).result.tools;
+  }
+  async function editChannel(id: string, revision: string) {
+    const response = await mcp(access_token, "tools/call", {
+      name: "fieldnote_update_channel", arguments: { channel_id: id, expected_revision: revision, markdown: "Edited" },
+    });
+    return response.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+  }
+  const available = await discoveredTools();
   assert.deepEqual(available.map(tool => tool.name).sort(), [
-    "fieldnote_list_channels", "fieldnote_read_channel", "fieldnote_search_channels",
+    "fieldnote_list_channels", "fieldnote_read_channel", "fieldnote_search_channels", "fieldnote_update_channel",
   ]);
   assert.deepEqual(available[0].securitySchemes, [{ type: "oauth2", scopes: [mcpScope] }]);
+  const initiallyDenied = await editChannel(shared, "1");
+  assert.equal(initiallyDenied.result.isError, true);
+  assert.match(initiallyDenied.result.content[0].text, /no current edit permission/);
   const list = await mcp(access_token, "tools/call", { name: "fieldnote_list_channels", arguments: {} });
   const listBody = await list.text();
   assert.match(listBody, /Shared/);
@@ -203,15 +215,25 @@ test("hosted MCP reads only live selected notes and stops after account revocati
   assert.equal((await updateAccess(await store.createSession(other.id, 600), frontend, allWrite)).status, 404);
   assert.equal((await updateAccess(session, frontend, { ...allWrite, scope: "selected", channels: [unrelated] })).status, 400);
   assert.equal((await updateAccess(session, frontend, allWrite)).status, 204);
-  assert.match(await (await mcp(access_token, "tools/list")).text(), /fieldnote_update_channel/);
+  assert.deepEqual(await discoveredTools(), available);
   const newlySynced = await createNote(account.id, "Future channel", "Original");
-  const edit = await mcp(access_token, "tools/call", {
-    name: "fieldnote_update_channel", arguments: { channel_id: newlySynced, expected_revision: "1", markdown: "Edited" },
-  });
-  assert.match(await edit.text(), /"revision":"2"/);
+  const edit = await editChannel(newlySynced, "1");
+  assert.match(edit.result.content[0].text, /"revision":"2"/);
   assert.equal((await new NoteStore(env.DB, account.id).get("channel", newlySynced))?.value?.body, "Edited");
+  const originalDeadline = (await store.grant(account.id, grantId))?.writeExpiresAt;
+  assert.ok(originalDeadline && originalDeadline > Date.now());
+  const retainDeadline = { scope: "selected", mode: "write", channels: [shared], duration: "keep" };
+  assert.equal((await updateAccess(session, frontend, retainDeadline)).status, 204);
+  const narrowedGrant = await store.grant(account.id, grantId);
+  assert.equal(narrowedGrant?.writeExpiresAt, originalDeadline);
+  assert.deepEqual(narrowedGrant?.channels, [shared]);
   assert.equal((await updateAccess(session, frontend, { scope: "selected", mode: "read", channels: [shared] })).status, 204);
-  assert.doesNotMatch(await (await mcp(access_token, "tools/list")).text(), /fieldnote_update_channel/);
+  assert.equal((await updateAccess(session, frontend, retainDeadline)).status, 409);
+  assert.deepEqual(await discoveredTools(), available);
+  const downgraded = await editChannel(shared, "1");
+  assert.equal(downgraded.result.isError, true);
+  assert.match(downgraded.result.content[0].text, /no current edit permission/);
+  assert.equal((await new NoteStore(env.DB, account.id).get("channel", shared))?.value?.body, "Shared Markdown 📓");
   const narrowed = await mcp(access_token, "tools/call", {
     name: "fieldnote_read_channel", arguments: { channel_id: newlySynced },
   });
@@ -284,7 +306,7 @@ test("selected-channel edit consent allows Markdown changes and respects write e
 
   await env.DB.prepare("UPDATE auth_mcp_grants SET write_expires_at = 0 WHERE account_id = ?").bind(account.id).run();
   const expiredTools = await mcp(access_token, "tools/list");
-  assert.doesNotMatch(await expiredTools.text(), /fieldnote_update_channel/);
+  assert.match(await expiredTools.text(), /fieldnote_update_channel/);
   const expiredEdit = await mcp(access_token, "tools/call", {
     name: "fieldnote_update_channel", arguments: { ...editing, expected_revision: "2" },
   });

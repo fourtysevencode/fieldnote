@@ -122,12 +122,13 @@ export class AuthStore {
     return row ? grantFromRow(row) : null;
   }
 
-  async changeGrant(accountId: string, id: string, channels: string[], writeExpiresAt: number | null): Promise<boolean> {
+  async changeGrant(accountId: string, id: string, channels: string[], writeExpiresAt: number | "keep" | null): Promise<boolean> {
     const now = Date.now();
     const updated = await this.db.prepare(`
       UPDATE auth_mcp_grants SET channel_ids = ?1,
-        write_expires_at = min(?2, expires_at)
+        write_expires_at = CASE WHEN ?2 = 'keep' THEN write_expires_at ELSE min(?2, expires_at) END
       WHERE account_id = ?3 AND id = ?4 AND expires_at > ?5
+        AND (?2 IS NOT 'keep' OR write_expires_at > ?5)
       RETURNING id
     `).bind(JSON.stringify(channels), writeExpiresAt, accountId, id, now).first<string>("id");
     return updated !== null;

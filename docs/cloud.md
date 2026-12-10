@@ -6,6 +6,8 @@ Synced notes are stored by account in Cloudflare D1. The Mac keeps its working c
 
 A hosted MCP connection can remain active with the Mac closed. The approval screen defaults to read and write for all synced channels outside Trash. Users can choose read-only access, select specific channels, or shorten the write window. The web account dashboard can update or revoke each connection. Local MCP and temporary online sharing remain available from the Mac.
 
+Hosted MCP checks current permissions on each request. If ChatGPT still shows the old read-only tool list, check that its server URL matches the hosted MCP URL in the Fieldnote dashboard. Open Fieldnote in ChatGPT’s plugin settings, select **Refresh**, and start a new chat. Once ChatGPT discovers the edit tool, later Fieldnote permission changes take effect without another refresh. [ChatGPT Plugins](https://chatgpt.com/plugins) · [OpenAI’s refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
+
 For the pilot, keep the Google client in testing mode with a small cohort and monitor Worker, D1 and OAuth KV usage. Cloud sync supports Markdown bodies up to 768 KiB per channel. The account’s active change log retains up to 256 events. Permanent deletion removes the note’s earlier bodies from the active sync history. Cloudflare database recovery can retain earlier data for its Time Travel window.
 
 ## Deploy the pilot
