@@ -1,5 +1,5 @@
 import { calculateMutation, invalid, parseMutation, SyncError } from "./sync-model.ts";
-import type { Kind, MutationResult, SyncChange, SyncDelta, SyncRecord } from "./sync-model.ts";
+import type { Kind, MutationResult, SyncChange, SyncDelta, SyncMutation, SyncRecord } from "./sync-model.ts";
 
 interface RecordRow {
   sequence: number;
@@ -66,18 +66,29 @@ async function requestHash(value: unknown): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function activeWriteGrant(parameter: "?5" | "?6" | "?8"): string {
+function activeWriteGrant(parameter: "?5" | "?6" | "?8", management: boolean): string {
+  const scope = management
+    ? "allowed.value = '*' AND grant.manage_library = 1"
+    : "(allowed.value = '*' OR lower(allowed.value) = ?4)";
   return `EXISTS (
-    SELECT 1 FROM auth_mcp_grants AS grant,
-      json_each(grant.channel_ids) AS allowed
+    SELECT 1 FROM auth_mcp_grants AS grant, json_each(grant.channel_ids) AS allowed
     WHERE grant.account_id = ?1 AND grant.id = ${parameter}
       AND grant.expires_at > unixepoch('subsec') * 1000
       AND grant.write_expires_at > unixepoch('subsec') * 1000
-      AND (allowed.value = '*' OR lower(allowed.value) = ?4)
-  ) AND EXISTS (
-    SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = ?3 AND id = ?4
-      AND json_extract(payload, '$.trashed') = 0
+      AND ${scope}
   )`;
+}
+
+function writeTarget(mutation: SyncMutation, destination: "?6" | "?7" | "?9"): string {
+  const trashState = mutation.fields?.trashed === false ? 1 : 0;
+  const record = mutation.baseRevision === 0 ? "1" : `EXISTS (
+    SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = ?3 AND id = ?4
+      AND payload IS NOT NULL
+      ${mutation.kind === "channel" ? `AND json_extract(payload, '$.trashed') = ${trashState}` : ""}
+  )`;
+  return `${record} AND (${destination} IS NULL OR EXISTS (
+    SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = 'server' AND id = ${destination} AND payload IS NOT NULL
+  ))`;
 }
 
 export class NoteStore {
@@ -179,10 +190,13 @@ export class NoteStore {
     try {
       const mutation = parseMutation(input);
       const { mutationId, kind, id, baseRevision } = mutation;
-      if (guard && (kind !== "channel" || baseRevision === 0 || mutation.deleted ||
-          mutation.fields?.trashed !== undefined || mutation.fields?.folderID !== undefined)) {
+      if (guard && (mutation.deleted || (baseRevision === 0 && mutation.fields?.trashed === true))) {
         throw new SyncError("This change is outside the MCP edit permission.");
       }
+      const management = kind === "server" || baseRevision === 0 ||
+        Object.keys(mutation.fields ?? {}).some(field => field !== "body" && field !== "updated");
+      const folderID = mutation.fields?.folderID;
+      const writeBindings = guard ? [guard.grantId, typeof folderID === "string" ? folderID.toLowerCase() : null] : [];
       const existing = await this.get(kind, id);
       const next = calculateMutation(mutation, existing);
       const delta = next ? JSON.stringify(next.delta) : null;
@@ -201,9 +215,9 @@ export class NoteStore {
           WHERE ?6 IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM sync_receipts WHERE account_id = ?1 AND mutation_id = ?2)
             AND COALESCE((SELECT revision FROM sync_records WHERE account_id = ?1 AND kind = ?3 AND id = ?4), 0) = ?5
-            AND (${guard ? activeWriteGrant("?8") : "1"})
+            AND (${guard ? `${activeWriteGrant("?8", management)} AND ${writeTarget(mutation, "?9")}` : "1"})
         `).bind(this.accountId, mutationId, kind, id, baseRevision, delta, mutation.deleted ? 1 : 0,
-          ...(guard ? [guard.grantId] : [])),
+          ...writeBindings),
         this.db.prepare(`
           INSERT INTO sync_records (account_id, kind, id, sequence, revision, payload)
           SELECT account_id, kind, record_id, sequence, revision, ?3
@@ -222,25 +236,26 @@ export class NoteStore {
           FROM (SELECT 1)
           LEFT JOIN sync_changes AS change ON change.account_id = ?1 AND change.mutation_id = ?2
           LEFT JOIN sync_records AS current ON current.account_id = ?1 AND current.kind = ?3 AND current.id = ?4
-          WHERE change.sequence IS NOT NULL OR (${guard ? activeWriteGrant("?6") : "1"})
-        `).bind(this.accountId, mutationId, kind, id, digest, ...(guard ? [guard.grantId] : [])),
+          WHERE change.sequence IS NOT NULL OR (${guard ? `${activeWriteGrant("?6", management)} AND ${writeTarget(mutation, "?7")}` : "1"})
+        `).bind(this.accountId, mutationId, kind, id, digest, ...writeBindings),
         this.db.prepare(`
           SELECT receipt.request_hash, receipt.applied_sequence, change.revision AS applied_revision,
             change.delta AS applied_delta, receipt.conflict_sequence, receipt.conflict_revision, receipt.conflict_payload,
             current.sequence AS current_sequence, current.revision AS current_revision, current.payload AS current_payload,
-            coalesce(retention.floor, 0) AS floor, (${guard ? activeWriteGrant("?5") : "1"}) AS authorized
+            coalesce(retention.floor, 0) AS floor, (${guard ? `${activeWriteGrant("?5", management)}
+              AND (receipt.applied_sequence IS NOT NULL OR (${writeTarget(mutation, "?6")}))` : "1"}) AS authorized
           FROM (SELECT 1)
           LEFT JOIN sync_receipts AS receipt ON receipt.account_id = ?1 AND receipt.mutation_id = ?2
           LEFT JOIN sync_changes AS change ON change.account_id = receipt.account_id
             AND change.sequence = receipt.applied_sequence
           LEFT JOIN sync_records AS current ON current.account_id = ?1 AND current.kind = ?3 AND current.id = ?4
           LEFT JOIN sync_retention AS retention ON retention.account_id = ?1
-        `).bind(this.accountId, mutationId, kind, id, ...(guard ? [guard.grantId] : [])),
+        `).bind(this.accountId, mutationId, kind, id, ...writeBindings),
       ]);
 
       const receipt = batch[3]?.results[0];
       if (!receipt) throw new Error("Sync receipt missing after commit.");
-      if (!receipt.authorized) throw new SyncError("The MCP edit grant expired or was revoked.");
+      if (!receipt.authorized) throw new SyncError("The current MCP grant does not authorize this change or its destination.");
       if (receipt.request_hash === null) throw new Error("Sync receipt missing after commit.");
       if (receipt.request_hash !== digest) throw new SyncError("Mutation UUID already used with another payload.");
 

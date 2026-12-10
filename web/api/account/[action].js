@@ -94,7 +94,9 @@ export default async function accountProxy(request, response) {
       response.setHeader("Content-Type", "text/plain; charset=utf-8");
     }
     if (action === "session" && upstream.ok) {
-      response.setHeader("X-Fieldnote-MCP-URL", new URL("/mcp", origin).href);
+      const publicOrigin = request.headers.host === "fieldnote.ronakbuilds.tech" &&
+        origin === "https://fieldnote-cloud.rxx4u.workers.dev" ? "https://fieldnote.ronakbuilds.tech" : origin;
+      response.setHeader("X-Fieldnote-MCP-URL", new URL("/mcp", publicOrigin).href);
     }
     response.statusCode = upstream.status;
     response.end(upstream.body ? Buffer.from(await upstream.arrayBuffer()) : undefined);

@@ -82,7 +82,7 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
     }
     const type = request.headers.get("Content-Type")?.split(";")[0].trim();
     if (type !== "application/json") return new Response(null, { status: 415, headers: noStore });
-    let payload: { id?: unknown; mode?: unknown; scope?: unknown; channels?: unknown; duration?: unknown };
+    let payload: { id?: unknown; mode?: unknown; scope?: unknown; channels?: unknown; duration?: unknown; manageLibrary?: unknown };
     try {
       payload = await request.json();
     } catch {
@@ -93,10 +93,14 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
       return new Response(null, { status: 400, headers: noStore });
     }
     if (url.pathname === "/account/access") {
-      const { mode, scope, channels, duration } = payload;
+      const { mode, scope, channels, duration, manageLibrary } = payload;
       const seconds = writeDuration(duration);
       if ((mode !== "read" && mode !== "write") || (scope !== "all" && scope !== "selected") ||
           (mode === "write" && duration !== "keep" && seconds === undefined) || !Array.isArray(channels) || channels.length > 100) {
+        return new Response(null, { status: 400, headers: noStore });
+      }
+      if ((manageLibrary !== undefined && typeof manageLibrary !== "boolean") ||
+          (manageLibrary === true && (mode !== "write" || scope !== "all"))) {
         return new Response(null, { status: 400, headers: noStore });
       }
       const notes = new NoteStore(env.DB, account.id);
@@ -109,7 +113,7 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
         if (allowed.length !== selected.length) return new Response(null, { status: 400, headers: noStore });
       }
       const deadline = mode === "write" ? (duration === "keep" ? "keep" : Date.now() + seconds! * 1000) : null;
-      const changed = await store.changeGrant(account.id, id, scope === "all" ? [allChannels] : selected, deadline);
+      const changed = await store.changeGrant(account.id, id, scope === "all" ? [allChannels] : selected, deadline, manageLibrary === true);
       return new Response(null, { status: changed ? 204 : deadline === "keep" ? 409 : 404, headers: noStore });
     }
     await store.revokeGrant(account.id, id);

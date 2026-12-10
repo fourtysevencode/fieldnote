@@ -62,10 +62,11 @@ function startAccount() {
     const level = grant.mode === "edit" && Number.isFinite(writeExpiry.getTime())
       ? `${scope} · Read and write until ${writeExpiry.toLocaleString()}`
       : `${scope} · Read only`;
+    const management = grant.mode === "edit" && grant.manageLibrary ? " · Can manage library" : "";
     const expiry = new Date(grant.expiresAt);
     summary.textContent = Number.isFinite(expiry.getTime())
-      ? `${level} · Connection ends ${expiry.toLocaleDateString()}`
-      : level;
+      ? `${level}${management} · Connection ends ${expiry.toLocaleDateString()}`
+      : level + management;
     button.className = "button secondary";
     button.type = "button";
     button.textContent = "Disconnect";
@@ -153,9 +154,17 @@ function startAccount() {
       selection.append(label);
     }
     form.append(selection);
+    const manageLabel = document.createElement("label");
+    const manage = document.createElement("input");
+    manage.type = "checkbox";
+    manage.checked = grant.manageLibrary === true && grant.mode === "edit";
+    manageLabel.append(manage, " Allow this app to create and manage servers and channels, including Trash.");
+    form.append(manageLabel);
     function visibleFields() {
       duration.parentElement.hidden = access.value === "read";
       selection.hidden = scope.value === "all";
+      manageLabel.hidden = access.value !== "write" || scope.value !== "all";
+      if (manageLabel.hidden) manage.checked = false;
     }
     access.addEventListener("change", visibleFields);
     scope.addEventListener("change", visibleFields);
@@ -184,7 +193,10 @@ function startAccount() {
       save.disabled = true;
       feedback.textContent = "Saving access…";
       try {
-        await mutate("access", { id: grant.id, mode: access.value, scope: scope.value, duration: duration.value, channels: selected });
+        await mutate("access", {
+          id: grant.id, mode: access.value, scope: scope.value, duration: duration.value,
+          channels: selected, manageLibrary: manage.checked,
+        });
       } catch (error) {
         const needsExpiry = error.cause === 409 && access.value === "write" && duration.value === "keep";
         feedback.textContent = needsExpiry

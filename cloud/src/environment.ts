@@ -17,6 +17,10 @@ export function publicOrigin(value: string): string {
   return url.origin;
 }
 
+export function hostedMCPResources(origin: string, frontend: string): string[] {
+  return origin === frontend ? [`${origin}/mcp`] : [`${origin}/mcp`, `${frontend}/mcp`];
+}
+
 export const nativeRedirect = "fieldnote:/oauth/callback";
 export const syncScope = "sync";
 export const mcpScope = "mcp:read";

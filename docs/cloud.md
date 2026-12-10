@@ -4,7 +4,7 @@ Fieldnote keeps the full working library in `~/Documents/Fieldnote`. Signing in 
 
 Synced notes are stored by account in Cloudflare D1. The Mac keeps its working copy in `~/Documents/Fieldnote`. Cloudflare KV stores OAuth state and credentials for the hosted authorization service.
 
-A hosted MCP connection can remain active with the Mac closed. The approval screen defaults to read and write for all synced channels outside Trash. Users can choose read-only access, select specific channels, or shorten the write window. The web account dashboard can update or revoke each connection. Local MCP and temporary online sharing remain available from the Mac.
+A hosted MCP connection can remain active with the Mac closed. The approval screen defaults to read and write for all synced channels outside Trash. Users can choose read-only access, select specific channels, or shorten the write window. Library management is a separate opt-in that requires active write access to all channels. The web account dashboard can update or revoke each connection. Local MCP and temporary online sharing remain available from the Mac.
 
 Hosted MCP checks current permissions on each request. If ChatGPT still shows the old read-only tool list, check that its server URL matches the hosted MCP URL in the Fieldnote dashboard. Open Fieldnote in ChatGPT’s plugin settings, select **Refresh tools**, and start a new chat. Once ChatGPT discovers the edit tool, later Fieldnote permission changes take effect without another refresh. [ChatGPT Plugins](https://chatgpt.com/plugins) · [OpenAI’s refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
 
@@ -16,9 +16,11 @@ The Vercel production origin is `https://fieldnote.ronakbuilds.tech`. Use it as 
 
 The production Worker is `https://fieldnote-cloud.rxx4u.workers.dev`. Its deployment bindings are in `cloud/wrangler.production.jsonc`. For production Wrangler commands below, pass `--config wrangler.production.jsonc` from `cloud/`. The default config remains available for local development.
 
+Use `https://fieldnote.ronakbuilds.tech/mcp` for new hosted MCP connections. Vercel forwards that path to the Worker, where the OAuth challenge points clients to protected resource metadata. The issuer and Google callbacks keep their existing addresses. Existing connections to the Worker URL continue to work. Clients switching to the branded URL authorize it separately because it has its own token audience.
+
 The public macOS OAuth client ID for this Worker is `XPXKQkJoxeCwLzC8`. Use it with the Worker origin in **Settings → Account and Sync…** or pass it to the release build as `FIELDNOTE_OAUTH_CLIENT_ID`.
 
-1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). After deploying the Worker, set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
+1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build, account functions, and branded MCP rewrite are configured in [web/vercel.json](../web/vercel.json). Deploy the Worker first, then set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
 2. Install the Worker dependencies, then create the production D1 database and KV namespace.
 
    ```sh

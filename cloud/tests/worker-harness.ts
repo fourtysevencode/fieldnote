@@ -5,7 +5,7 @@ import type { Env } from "../src/environment.ts";
 export default {
   async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    const oauth = buildAuthorizationServer(env.WORKER_ORIGIN).getOAuthApi(env);
+    const oauth = buildAuthorizationServer(env.WORKER_ORIGIN, env.FRONTEND_ORIGIN).getOAuthApi(env);
     if (request.method === "POST" && url.pathname === "/__test/client") {
       const { clientName, redirectUri } = await request.json<{ clientName: string; redirectUri: string }>();
       return Response.json(await oauth.createClient({ clientName, redirectUris: [redirectUri], tokenEndpointAuthMethod: "none" }));

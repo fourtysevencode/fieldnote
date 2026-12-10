@@ -4,16 +4,17 @@ import type { Grant } from "./auth-store.ts";
 import { authorize } from "./authorization.ts";
 import type { TokenProps } from "./authorization.ts";
 import { dashboard } from "./dashboard.ts";
-import { grantDuration, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope } from "./environment.ts";
+import { grantDuration, hostedMCPResources, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope } from "./environment.ts";
 import type { Env } from "./environment.ts";
 import { handleMCP } from "./mcp.ts";
 import { NoteStore } from "./store.ts";
 import { handleSync } from "./sync.ts";
 
-export function buildAuthorizationServer(origin: string) {
+export function buildAuthorizationServer(origin: string, frontend: string) {
+  const mcpResources = hostedMCPResources(origin, frontend);
   return new OAuthAuthorizationServer<Env>({
     issuer: origin,
-    resources: [`${origin}/api/v1`, `${origin}/mcp`],
+    resources: [`${origin}/api/v1`, ...mcpResources],
     defaultResource: `${origin}/mcp`,
     scopesSupported: [syncScope, mcpScope, mcpWriteScope, "offline_access"],
     accessTokenTTL: 15 * 60,
@@ -23,7 +24,7 @@ export function buildAuthorizationServer(origin: string) {
     async tokenExchangeCallback({ env, resource, props, userId }) {
       const token = props as TokenProps;
       const store = new AuthStore(env.DB);
-      if (resource === `${origin}/mcp` && (!token.grantId || !await store.grant(userId, token.grantId))) {
+      if (mcpResources.includes(resource) && (!token.grantId || !await store.grant(userId, token.grantId))) {
         throw new OAuthError("invalid_grant", { description: "This Fieldnote connection expired or was revoked." });
       }
     },
@@ -31,6 +32,9 @@ export function buildAuthorizationServer(origin: string) {
 }
 
 const notFound = () => new Response(null, { status: 404, headers: noStore });
+const metadataPath = "/.well-known/oauth-protected-resource/mcp";
+const brandedPath = "/mcp/branded";
+const brandedMetadataPath = "/mcp/branded/metadata";
 
 async function validBootstrap(request: Request, env: Env): Promise<boolean> {
   const secret = env.NATIVE_BOOTSTRAP_TOKEN;
@@ -50,7 +54,8 @@ export default {
     try {
       const origin = publicOrigin(env.WORKER_ORIGIN);
       if (url.origin !== origin) return notFound();
-      const auth = buildAuthorizationServer(origin);
+      const frontend = publicOrigin(env.FRONTEND_ORIGIN);
+      const auth = buildAuthorizationServer(origin, frontend);
       const store = new AuthStore(env.DB);
 
       if (url.pathname === "/health" && request.method === "GET") {
@@ -74,17 +79,19 @@ export default {
         return Response.json({ clientId }, { headers: noStore });
       }
 
-      if (url.pathname === "/mcp") {
+      const branded = frontend !== origin && [brandedPath, brandedMetadataPath].includes(url.pathname);
+      if (url.pathname === "/mcp" || (branded && url.pathname === brandedPath)) {
         const source = request.headers.get("Origin");
-        if (source && ![origin, "https://chatgpt.com", "https://chat.openai.com"].includes(source)) {
+        if (source && ![branded ? frontend : origin, "https://chatgpt.com", "https://chat.openai.com"].includes(source)) {
           return new Response(null, { status: 403, headers: noStore });
         }
       }
-      if (url.pathname === "/mcp" || [
-        "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+      if (branded || url.pathname === "/mcp" || [
+        "/.well-known/oauth-protected-resource", metadataPath,
       ].includes(url.pathname)) {
+        const resourceOrigin = branded ? frontend : origin;
         const resource = new OAuthResourceServer<Env, TokenProps & { grant: Grant }>({
-          resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+          resourceMetadata: { resource: `${resourceOrigin}/mcp`, authorization_servers: [origin] },
           requiredScopes: [mcpScope],
           validateToken: () => async (audience, token) => {
             const validated = await auth.validateToken<TokenProps>(audience, token, env);
@@ -100,7 +107,19 @@ export default {
             },
           },
         });
-        return await resource.fetch(request, env, context);
+        if (!branded) return await resource.fetch(request, env, context);
+
+        // Vercel forwards /mcp here. Keep the public URL as the OAuth resource identity.
+        const target = new URL(url.pathname === brandedPath ? "/mcp" : metadataPath, frontend);
+        const result = await resource.fetch(new Request(target, request), env, context);
+        const challenge = result.headers.get("WWW-Authenticate");
+        if (!challenge) return result;
+        // Vercel reserves /.well-known. MCP clients discover metadata from this challenge.
+        const response = new Response(result.body, result);
+        response.headers.set("WWW-Authenticate", challenge.replace(
+          `${frontend}${metadataPath}`, `${origin}${brandedMetadataPath}`,
+        ));
+        return response;
       }
       if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")
           || url.pathname === "/.well-known/oauth-protected-resource/api/v1") {

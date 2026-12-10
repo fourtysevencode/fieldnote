@@ -10,7 +10,7 @@ import type { Grant } from "./auth-store.ts";
 import { mcpScope, noStore } from "./environment.ts";
 import type { NoteStore } from "./store.ts";
 import { isID } from "./sync-model.ts";
-import type { SyncRecord } from "./sync-model.ts";
+import type { SyncMutation, SyncRecord } from "./sync-model.ts";
 
 const base = "fieldnote://channels/";
 const requestLimit = 128 * 1024;
@@ -19,44 +19,87 @@ const pageLimit = 100;
 const encoder = new TextEncoder();
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-const list = z.strictObject({
-  query: z.string().max(1024).optional(),
-  server_id: z.union([z.literal(""), z.string().refine(isID)]).optional(),
-  include_trashed: z.boolean().optional(),
+const recordID = z.string().refine(isID);
+const serverID = z.union([z.literal(""), recordID]);
+const expectedRevision = z.string().regex(/^[1-9][0-9]{0,15}$/)
+  .refine(value => Number(value) < Number.MAX_SAFE_INTEGER);
+const singleLine = z.string().trim().min(1).max(1024).regex(/^[^\r\n\u0085\u2028\u2029]+$/u);
+const channelTitle = singleLine.refine(value => value.replace(/^#+\s*/, "").trim().length > 0)
+  .describe("Channel title on one line. A leading # is optional. Spaces become hyphens.");
+const tags = z.array(z.string().trim().min(1).max(128).regex(/^[^,\r\n\u0085\u2028\u2029]+$/u)).max(32);
+const icons = [
+  "folder.fill", "pencil.and.outline", "house.fill", "book.closed.fill", "sparkles", "graduationcap.fill",
+  "terminal.fill", "gamecontroller.fill", "music.note", "camera.fill", "leaf.fill", "globe",
+] as const;
+const optionalIcon = z.enum(icons).optional();
+const page = {
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - pageLimit).optional(),
   limit: z.number().int().min(1).max(pageLimit).optional(),
+};
+const list = z.strictObject({
+  query: z.string().max(1024).optional(),
+  server_id: serverID.optional(),
+  include_trashed: z.boolean().optional(),
+  ...page,
 });
+const serverList = z.strictObject(page);
 const search = list.required({ query: true });
 const read = z.strictObject({
-  channel_id: z.string().refine(isID),
+  channel_id: recordID,
   start: z.number().int().min(0).optional(),
   count: z.number().int().min(1).max(characterLimit).optional(),
 });
-
-const edit = z.strictObject({
-  channel_id: z.string().refine(isID),
-  expected_revision: z.string().regex(/^[1-9][0-9]{0,15}$/),
+const channelFields = {
+  title: channelTitle.optional(),
   markdown: z.string().optional(),
+  server_id: serverID.optional().describe("Destination server UUID. Use an empty string for the library root."),
+  tags: tags.optional(),
+  pinned: z.boolean().optional(),
+};
+const createChannel = z.strictObject({ ...channelFields, title: channelTitle });
+const changeChannel = z.strictObject({ channel_id: recordID, expected_revision: expectedRevision });
+const edit = changeChannel.extend({
+  ...channelFields,
   find: z.string().min(1).optional(),
   replace: z.string().optional(),
 });
-
-const readTools = [
-  { name: "fieldnote_list_channels", schema: list, description: "List the Fieldnote Markdown channels shared with this connection." },
+const createServer = z.strictObject({ name: singleLine, icon: optionalIcon });
+const editServer = z.strictObject({
+  server_id: recordID, expected_revision: expectedRevision, name: singleLine.optional(), icon: optionalIcon,
+});
+const management = "Requires active library management access.";
+const toolDefinitions: { name: string; schema: z.ZodType; description: string; write?: boolean; destructive?: boolean }[] = [
+  { name: "fieldnote_list_channels", schema: list, description: "List the shared Markdown channels. Including Trash requires active library management access." },
   { name: "fieldnote_search_channels", schema: search, description: "Search titles, tags, and Markdown in the shared Fieldnote channels." },
   { name: "fieldnote_read_channel", schema: read, description: "Read a shared Fieldnote channel. Use next_start to continue reading a long channel." },
-].map(tool => ({ ...tool, write: false }));
-const editTool = {
-  name: "fieldnote_update_channel", schema: edit, write: true,
-  description: "Edit Markdown in a shared Fieldnote channel with active Read and write access. Read the channel first, then supply its latest expected_revision and either markdown or a unique exact find and replace.",
-};
+  { name: "fieldnote_list_servers", schema: serverList, description: "List server IDs, revisions, and available icons. " + management },
+  { name: "fieldnote_create_channel", schema: createChannel, write: true, description: "Create a Markdown channel at the library root or in a server. " + management },
+  { name: "fieldnote_create_server", schema: createServer, write: true, description: "Create a Fieldnote server. " + management },
+  { name: "fieldnote_update_channel", schema: edit, write: true, destructive: true,
+    description: "Read the channel first and use its latest expected_revision. Edit Markdown with read and write access. Managing a channel’s title, server, tags, or pin requires library management access." },
+  { name: "fieldnote_update_server", schema: editServer, write: true, destructive: true,
+    description: "Rename a server or change its icon. Use the expected_revision from fieldnote_list_servers. " + management },
+  { name: "fieldnote_trash_channel", schema: changeChannel, write: true, destructive: true,
+    description: "Move a channel to recoverable Trash using its latest revision. " + management },
+  { name: "fieldnote_restore_channel", schema: changeChannel, write: true,
+    description: "Restore a channel from Trash using its latest revision. " + management },
+];
 
-function toolDeclaration({ name, schema, description, write }: typeof readTools[number] | typeof editTool) {
+function toolDeclaration({ name, schema, description, write, destructive }: typeof toolDefinitions[number]) {
   const securitySchemes = [{ type: "oauth2", scopes: [mcpScope] }];
   return {
     name, description, securitySchemes, _meta: { securitySchemes },
-    annotations: { readOnlyHint: !write, destructiveHint: write, idempotentHint: !write, openWorldHint: false },
+    annotations: { readOnlyHint: !write, destructiveHint: destructive === true, idempotentHint: !write, openWorldHint: false },
     inputSchema: z.toJSONSchema(schema),
+  };
+}
+
+function channelMetadata(input: z.infer<typeof createChannel> | z.infer<typeof edit>): Record<string, unknown> {
+  return {
+    ...(input.title !== undefined && { title: input.title.replace(/^#+\s*/, "").trim().replace(/\s+/gu, "-") }),
+    ...(input.server_id !== undefined && { folderID: input.server_id || null }),
+    ...(input.pinned !== undefined && { pinned: input.pinned }),
+    ...(input.tags !== undefined && { tags: [...new Map(input.tags.map(tag => [tag.toLowerCase(), tag])).values()] }),
   };
 }
 
@@ -76,7 +119,7 @@ function channelSummary(record: SyncRecord<"channel">) {
   const note = record.value!;
   return {
     id: record.id, title: note.title, server_id: note.folderID, tags: note.tags, pinned: note.pinned,
-    trashed: false, excerpt: Array.from(note.body.slice(0, 500)).slice(0, 240).join(""),
+    trashed: note.trashed, revision: String(record.revision), excerpt: Array.from(note.body.slice(0, 500)).slice(0, 240).join(""),
     uri: channelURI(record.id),
   };
 }
@@ -97,15 +140,17 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
   const canEdit = () => scopes.includes(mcpScope) && (grant.writeExpiresAt ?? 0) > Date.now();
   const all = grant.channels.includes(allChannels);
   const allowedIDs = new Set(grant.channels.map((id) => id.toLowerCase()));
-  const server = new Server({ name: "fieldnote", title: "Fieldnote", version: "1.1.0" }, {
+  const canManage = () => all && grant.manageLibrary === true && canEdit();
+  const managementError = () => toolError("This connection has no current library management permission. Enable it for all channels in your Fieldnote account.");
+  const server = new Server({ name: "fieldnote", title: "Fieldnote", version: "1.2.0" }, {
     capabilities: { tools: {}, resources: {} },
     instructions: "Fieldnote Online provides access to synced Markdown according to the connection’s current permissions.",
   });
 
-  async function readShared(id: string) {
+  async function readShared(id: string, includeTrash = false) {
     if (!isID(id) || (!all && !allowedIDs.has(id.toLowerCase()))) return null;
     const record = await store.get("channel", id);
-    return record?.value && !record.value.trashed ? record : null;
+    return record?.value && (includeTrash || !record.value.trashed) ? record : null;
   }
 
   async function sharedChannels(input: z.infer<typeof list>) {
@@ -113,7 +158,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
     const offset = input.offset ?? 0;
     const limit = input.limit ?? 30;
     const rows = await store.list("channel", limit + 1, "", {
-      channelIds: all ? undefined : [...allowedIDs], nonTrash: true, summaryOnly: true, folderID, offset,
+      channelIds: all ? undefined : [...allowedIDs], nonTrash: !input.include_trashed || !canManage(), summaryOnly: true, folderID, offset,
       query: input.query?.replace(/(^|\s)#/g, "$1"),
     });
     return { channels: rows.slice(0, limit).map(channelSummary), next_offset: rows.length > limit ? offset + limit : null };
@@ -121,8 +166,17 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
 
   // Keep discovery stable because clients cache it. The live grant authorizes each edit.
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: [...readTools, editTool].map(toolDeclaration),
+    tools: toolDefinitions.map(toolDeclaration),
   }));
+
+  async function commit(input: Omit<SyncMutation, "mutationId">) {
+    const result = await store.apply({ ...input, mutationId: crypto.randomUUID() }, { grantId: grant.id });
+    if (result.status === "invalid") return toolError(result.message);
+    if (result.status === "conflict") {
+      return toolError(`This ${input.kind} changed. Read its latest revision before editing.`);
+    }
+    return toolResult({ [input.kind]: { id: input.id, revision: String(result.change.revision) } });
+  }
 
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     switch (params.name) {
@@ -135,12 +189,79 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
       case "fieldnote_read_channel": {
         const parsed = read.safeParse(params.arguments);
         if (!parsed.success) return toolError("Invalid channel read parameters.");
-        const record = await readShared(parsed.data.channel_id);
+        const record = await readShared(parsed.data.channel_id, canManage());
         if (!record) return toolError("Channel is unavailable.");
         const start = parsed.data.start ?? 0;
         const content = sliceMarkdown(record.value!.body, start, parsed.data.count ?? characterLimit);
         if (!content) return toolError("start is beyond the end of this channel.");
-        return toolResult({ channel: { ...channelSummary(record), revision: String(record.revision), start, ...content } });
+        return toolResult({ channel: { ...channelSummary(record), start, ...content } });
+      }
+      case "fieldnote_list_servers": {
+        if (!canManage()) return managementError();
+        const parsed = serverList.safeParse(params.arguments ?? {});
+        if (!parsed.success) return toolError("Invalid server list parameters.");
+        const { limit = 30, offset = 0 } = parsed.data;
+        const records = await store.list("server", limit + 1, "", { offset });
+        return toolResult({
+          servers: records.slice(0, limit).map(record => ({
+            id: record.id, revision: String(record.revision), ...record.value,
+          })),
+          available_icons: icons.map(symbol => ({ symbol })),
+          next_offset: records.length > limit ? offset + limit : null,
+        });
+      }
+      case "fieldnote_create_channel": {
+        if (!canManage()) return managementError();
+        const parsed = createChannel.safeParse(params.arguments);
+        if (!parsed.success) return toolError("Invalid channel creation parameters.");
+        const now = new Date().toISOString();
+        return commit({
+          kind: "channel", id: crypto.randomUUID(), baseRevision: 0,
+          fields: {
+            body: parsed.data.markdown ?? "", folderID: null, tags: [], pinned: false,
+            trashed: false, created: now, updated: now, ...channelMetadata(parsed.data),
+          },
+        });
+      }
+      case "fieldnote_create_server": {
+        if (!canManage()) return managementError();
+        const parsed = createServer.safeParse(params.arguments);
+        if (!parsed.success) return toolError("Invalid server creation parameters.");
+        return commit({
+          kind: "server", id: crypto.randomUUID(), baseRevision: 0,
+          fields: { name: parsed.data.name, color: 0, icon: parsed.data.icon ?? "folder.fill" },
+        });
+      }
+      case "fieldnote_update_server": {
+        if (!canManage()) return managementError();
+        const parsed = editServer.safeParse(params.arguments);
+        if (!parsed.success) return toolError("Invalid server edit parameters.");
+        const { server_id, expected_revision, name, icon } = parsed.data;
+        if (name === undefined && icon === undefined) return toolError("Supply a server name or icon to change.");
+        return commit({
+          kind: "server", id: server_id.toLowerCase(), baseRevision: Number(expected_revision),
+          fields: { ...(name !== undefined && { name }), ...(icon !== undefined && { icon }) },
+        });
+      }
+      case "fieldnote_trash_channel":
+      case "fieldnote_restore_channel": {
+        if (!canManage()) return managementError();
+        const parsed = changeChannel.safeParse(params.arguments);
+        if (!parsed.success) return toolError("Invalid channel Trash parameters.");
+        const { channel_id, expected_revision } = parsed.data;
+        const trashed = params.name === "fieldnote_trash_channel";
+        const record = await readShared(channel_id, true);
+        if (!record) return toolError("Channel is unavailable.");
+        if (record.revision !== Number(expected_revision)) {
+          return toolError("This channel changed. Read its latest revision before editing.");
+        }
+        if (record.value!.trashed === trashed) {
+          return toolResult({ channel: { id: record.id, revision: expected_revision } });
+        }
+        return commit({
+          kind: "channel", id: record.id, baseRevision: Number(expected_revision),
+          fields: { trashed, updated: new Date().toISOString() },
+        });
       }
       case "fieldnote_update_channel": {
         if (!canEdit()) return toolError("This connection has no current edit permission. To allow edits, update its Read and write access in your Fieldnote account.");
@@ -149,7 +270,9 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
         const input = parsed.data;
         if (input.find !== undefined && !input.find.isWellFormed()) return toolError("find must contain valid Unicode text.");
         const revision = Number(input.expected_revision);
-        if (!Number.isSafeInteger(revision)) return toolError("Invalid channel revision.");
+        const fields = channelMetadata(input);
+        const updatesMetadata = Object.keys(fields).length > 0;
+        if (updatesMetadata && !canManage()) return managementError();
         const record = await readShared(input.channel_id);
         if (!record) return toolError("Channel is unavailable.");
         if (record.revision !== revision) return toolError("This channel changed. Read its latest revision before editing.");
@@ -167,16 +290,13 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
             deleteCount: encoder.encode(input.find).length,
             insert: input.replace,
           };
-        } else {
-          return toolError("Provide markdown or an exact find and replace.");
+        } else if (!updatesMetadata || input.markdown !== undefined || input.find !== undefined || input.replace !== undefined) {
+          return toolError("Provide markdown, an exact find and replace, or channel metadata to change.");
         }
-        const result = await store.apply({
-          mutationId: crypto.randomUUID(), kind: "channel", id: record.id, baseRevision: revision,
-          fields: { updated: new Date().toISOString() }, bodyPatch,
-        }, { grantId: grant.id });
-        if (result.status === "invalid") return toolError(result.message);
-        if (result.status === "conflict") return toolError("This channel changed. Read its latest revision before editing.");
-        return toolResult({ channel: { id: record.id, revision: String(result.change.revision) } });
+        return commit({
+          kind: "channel", id: record.id, baseRevision: revision,
+          fields: { ...fields, updated: new Date().toISOString() }, bodyPatch,
+        });
       }
       default:
         return toolError("Unknown Fieldnote tool.");

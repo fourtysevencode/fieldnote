@@ -195,17 +195,17 @@ test("an expired, revoked, or differently scoped MCP write grant cannot commit",
       VALUES (?, ?, ?, ?, ?, ?)
     `).bind(grantId, accountId, "Smoke test", JSON.stringify([note.id]), expiresAt, expiresAt),
   ]);
-  const edit = mutation({ id: note.id, baseRevision: 1, fields: { title: "Allowed" } });
+  const edit = mutation({ id: note.id, baseRevision: 1, fields: { body: "Allowed" } });
   assert.equal((await store.apply(edit, { grantId })).status, "applied");
-  const scope = mutation({ id: another.id, baseRevision: 1, fields: { title: "Out of scope" } });
+  const scope = mutation({ id: another.id, baseRevision: 1, fields: { body: "Out of scope" } });
   assert.equal((await store.apply(scope, { grantId })).status, "invalid");
 
-  const subsequent = mutation({ id: note.id, baseRevision: 2, fields: { title: "Refused" } });
+  const subsequent = mutation({ id: note.id, baseRevision: 2, fields: { body: "Refused" } });
   await db.prepare("UPDATE auth_mcp_grants SET write_expires_at = 0 WHERE id = ?").bind(grantId).run();
   assert.equal((await store.apply(subsequent, { grantId })).status, "invalid");
   await db.prepare("DELETE FROM auth_mcp_grants WHERE id = ?").bind(grantId).run();
   assert.equal((await store.apply(subsequent, { grantId })).status, "invalid");
-  assert.equal((await store.get("channel", note.id))?.value?.title, "Allowed");
+  assert.equal((await store.get("channel", note.id))?.value?.body, "Allowed");
 });
 
 test("sync routes paginate account records and resume using a consistent cursor", async () => {

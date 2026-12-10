@@ -3,7 +3,7 @@ import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provid
 import { allChannels, AuthStore } from "./auth-store.ts";
 import type { Account, Grant } from "./auth-store.ts";
 import { cookie, escapeHTML as html, readCookie, redirect } from "./browser.ts";
-import { grantDuration, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope, writeDuration } from "./environment.ts";
+import { grantDuration, hostedMCPResources, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope, writeDuration } from "./environment.ts";
 import type { Env } from "./environment.ts";
 import { exchangeGoogleCode, googleAuthorizationURL, startGoogleFlow } from "./google-auth.ts";
 import type { GoogleFlow } from "./google-auth.ts";
@@ -62,7 +62,8 @@ async function allowedScopes(auth: AuthRequest, env: Env, store: AuthStore): Pro
     return native === auth.clientId && auth.redirectUri === nativeRedirect
       && auth.scope.length === 1 && auth.scope[0] === syncScope ? [syncScope] : null;
   }
-  if (auth.resource === `${origin}/mcp` && auth.redirectUri.startsWith("https://") && redirectDestination(auth)
+  if (auth.resource && hostedMCPResources(origin, publicOrigin(env.FRONTEND_ORIGIN)).includes(auth.resource)
+       && auth.redirectUri.startsWith("https://") && redirectDestination(auth)
        && auth.scope.every(scope => scope === mcpScope || scope === mcpWriteScope || scope === "offline_access")) {
     return auth.scope.includes("offline_access") ? [mcpScope, "offline_access"] : [mcpScope];
   }
@@ -100,6 +101,10 @@ async function showApproval(
       <label>Channels <select name="channel_scope">
         <option value="all">All channels, including future channels</option><option value="selected">Specific channels</option>
       </select></label>
+      <label><input type="checkbox" name="manage_library" value="yes">
+        Allow this app to create and manage servers and channels, including moving channels to and from Trash.
+        Requires Read and write access to all channels.
+      </label>
       <details><summary>Choose specific channels</summary>
         <fieldset><legend>Channels to share when Specific channels is selected</legend>
           ${controls || "<p>Sync a channel from the Mac to select it here.</p>"}
@@ -186,6 +191,10 @@ export async function authorize(request: Request, env: Env, oauth: OAuthHelpers,
       if ((mode !== "all" && mode !== "selected") || (access !== "write" && access !== "read") || (access === "write" && duration === undefined)) {
         return showApproval(env, store, oauth, approval, headers, "Choose a channel scope and access level.");
       }
+      const manageLibrary = form.get("manage_library") === "yes";
+      if (manageLibrary && (mode !== "all" || access !== "write")) {
+        return showApproval(env, store, oauth, approval, headers, "Library management requires Read and write access to all channels.");
+      }
       const selected = [...new Set(form.getAll("channel"))];
       if (mode === "selected" && (selected.length === 0 ||
           selected.some(id => typeof id !== "string" || !approval.ids.includes(id)))) {
@@ -202,6 +211,7 @@ export async function authorize(request: Request, env: Env, oauth: OAuthHelpers,
         channels: mode === "all" ? [allChannels] : selected as string[],
         expiresAt: now + grantDuration * 1000,
         writeExpiresAt: allowEdits ? now + duration! * 1000 : null,
+        manageLibrary,
       };
       await store.createGrant(approval.account.id, grant);
       try {

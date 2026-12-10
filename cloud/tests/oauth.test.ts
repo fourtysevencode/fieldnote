@@ -113,6 +113,56 @@ test("the Worker advertises its canonical MCP resource and challenges unauthenti
   assert.equal(provider.client_id_metadata_document_supported, true);
 });
 
+test("the branded MCP resource discovers the existing issuer and accepts only its own tokens", async () => {
+  const path = "/mcp/branded";
+  const resource = `${frontend}/mcp`;
+  const challenge = await call(path, { method: "POST" });
+  assert.equal(challenge.status, 401);
+  assert.match(challenge.headers.get("WWW-Authenticate") ?? "", /resource_metadata="http:\/\/127\.0\.0\.1:8787\/mcp\/branded\/metadata"/);
+  const metadata = await call(`${path}/metadata`);
+  assert.equal(metadata.status, 200);
+  assert.deepEqual(await metadata.json(), {
+    resource, authorization_servers: [origin], scopes_supported: [mcpScope], bearer_methods_supported: ["header"],
+  });
+  const identity = await store.upsertAccount("branded-mcp-account", null, "Branded");
+  assert.ok(identity);
+  const id = await createNote(identity.id, "Branded channel", "Synthetic");
+  const grantId = randomUUID();
+  await store.createGrant(identity.id, {
+    id: grantId, clientName: "Branded MCP test", channels: [id],
+    expiresAt: Date.now() + grantDuration * 1000, writeExpiresAt: null,
+  });
+  const registered = await call("/__test/client", {
+    method: "POST", body: JSON.stringify({ clientName: "Branded MCP test", redirectUri: callback }),
+  });
+  const { clientId } = await registered.json<{ clientId: string }>();
+  const consent = await call(`/authorize?${new URLSearchParams({
+    client_id: clientId, redirect_uri: callback, resource, response_type: "code",
+    scope: mcpScope, code_challenge: await digest(randomToken()), code_challenge_method: "S256",
+  })}`);
+  assert.equal(consent.status, 200, await consent.clone().text());
+  assert.match(await consent.text(), /Continue with Google/);
+
+  const branded = await issueToken(identity.id, clientId, callback, mcpScope, resource, grantId);
+  const legacy = await issueToken(identity.id, clientId, callback, mcpScope, `${origin}/mcp`, grantId);
+  const brandedCall = (token: string) => call(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  const tools = await brandedCall(branded.access_token);
+  assert.equal(tools.status, 200, await tools.clone().text());
+  assert.match(await tools.text(), /fieldnote_read_channel/);
+  assert.equal((await brandedCall(legacy.access_token)).status, 401);
+  assert.equal((await mcp(branded.access_token, "tools/list")).status, 401);
+  assert.equal((await mcp(legacy.access_token, "tools/list")).status, 200);
+  await store.revokeGrant(identity.id, grantId);
+  assert.equal((await brandedCall(branded.access_token)).status, 401);
+});
+
 test("native account and sync work with a PKCE token and reject it at MCP", async () => {
   const identity = await store.upsertAccount("native-account", "native@example.test", "Native");
   assert.ok(identity);
@@ -183,7 +233,9 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   }
   const available = await discoveredTools();
   assert.deepEqual(available.map(tool => tool.name).sort(), [
-    "fieldnote_list_channels", "fieldnote_read_channel", "fieldnote_search_channels", "fieldnote_update_channel",
+    "fieldnote_create_channel", "fieldnote_create_server", "fieldnote_list_channels", "fieldnote_list_servers",
+    "fieldnote_read_channel", "fieldnote_restore_channel", "fieldnote_search_channels", "fieldnote_trash_channel",
+    "fieldnote_update_channel", "fieldnote_update_server",
   ]);
   assert.deepEqual(available[0].securitySchemes, [{ type: "oauth2", scopes: [mcpScope] }]);
   const initiallyDenied = await editChannel(shared, "1");
@@ -220,6 +272,68 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   const edit = await editChannel(newlySynced, "1");
   assert.match(edit.result.content[0].text, /"revision":"2"/);
   assert.equal((await new NoteStore(env.DB, account.id).get("channel", newlySynced))?.value?.body, "Edited");
+  async function invoke(name: string, args: Record<string, unknown> = {}) {
+    const response = await mcp(access_token, "tools/call", { name, arguments: args });
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json<{ result: {
+      isError?: boolean; content: { text: string }[];
+      structuredContent?: { channel?: { id: string; revision: string }; server?: { id: string; revision: string } };
+    } }>()).result;
+  }
+  const newChannel = { title: "# Coastal notes", markdown: "- [ ] Pack a rain jacket" };
+  const newServer = { name: "Outdoors", icon: "leaf.fill" };
+  assert.match((await invoke("fieldnote_create_channel", newChannel)).content[0].text, /no current library management permission/);
+  assert.match((await invoke("fieldnote_create_server", newServer)).content[0].text, /no current library management permission/);
+  assert.match((await invoke("fieldnote_update_channel", { channel_id: newlySynced, expected_revision: "2", pinned: true }))
+    .content[0].text, /no current library management permission/);
+  assert.equal((await updateAccess(session, frontend, {
+    ...allWrite, scope: "selected", channels: [shared], manageLibrary: true,
+  })).status, 400);
+  assert.equal((await updateAccess(session, frontend, { ...allWrite, manageLibrary: true })).status, 204);
+  assert.deepEqual(await discoveredTools(), available);
+  const opened = (await invoke("fieldnote_create_server", newServer)).structuredContent?.server;
+  assert.ok(opened);
+  assert.equal(opened.revision, "1");
+  const foreignID = randomUUID();
+  const createdElsewhere = await new NoteStore(env.DB, other.id).apply({
+    mutationId: randomUUID(), kind: "server", id: foreignID, baseRevision: 0,
+    fields: { name: "Other account server", icon: null, color: 0 },
+  });
+  assert.equal(createdElsewhere.status, "applied");
+  const inaccessible = await invoke("fieldnote_create_channel", { ...newChannel, server_id: foreignID });
+  assert.equal(inaccessible.isError, true);
+  const created = (await invoke("fieldnote_create_channel", { ...newChannel, server_id: opened.id })).structuredContent?.channel;
+  assert.ok(created);
+  const notes = new NoteStore(env.DB, account.id);
+  assert.equal((await notes.get("channel", created.id))?.value?.title, "Coastal-notes");
+  assert.equal((await notes.get("channel", created.id))?.value?.folderID, opened.id);
+  const servers = (await invoke("fieldnote_list_servers")).content[0].text;
+  assert.match(servers, /Outdoors/);
+  assert.doesNotMatch(servers, /Other account server/);
+  const renamed = await invoke("fieldnote_update_server", {
+    server_id: opened.id, expected_revision: opened.revision, name: "Outside",
+  });
+  assert.equal(renamed.structuredContent?.server?.revision, "2");
+  const staleServer = await invoke("fieldnote_update_server", {
+    server_id: opened.id, expected_revision: opened.revision, name: "Stale",
+  });
+  assert.equal(staleServer.isError, true);
+  assert.equal((await notes.get("server", opened.id))?.value?.name, "Outside");
+  const moved = await invoke("fieldnote_update_channel", {
+    channel_id: created.id, expected_revision: created.revision, server_id: "", pinned: true, tags: ["Ready"],
+  });
+  assert.equal(moved.structuredContent?.channel?.revision, "2");
+  const movedRecord = (await notes.get("channel", created.id))?.value;
+  assert.equal(movedRecord?.folderID, null);
+  assert.equal(movedRecord?.pinned, true);
+  assert.deepEqual(movedRecord?.tags, ["Ready"]);
+  const trashing = await invoke("fieldnote_trash_channel", { channel_id: created.id, expected_revision: "2" });
+  assert.equal(trashing.structuredContent?.channel?.revision, "3");
+  assert.doesNotMatch((await invoke("fieldnote_list_channels")).content[0].text, /Coastal-notes/);
+  assert.match((await invoke("fieldnote_list_channels", { include_trashed: true })).content[0].text, /Coastal-notes/);
+  const restored = await invoke("fieldnote_restore_channel", { channel_id: created.id, expected_revision: "3" });
+  assert.equal(restored.structuredContent?.channel?.revision, "4");
+  assert.equal((await notes.get("channel", created.id))?.value?.trashed, false);
   const originalDeadline = (await store.grant(account.id, grantId))?.writeExpiresAt;
   assert.ok(originalDeadline && originalDeadline > Date.now());
   const retainDeadline = { scope: "selected", mode: "write", channels: [shared], duration: "keep" };
@@ -227,6 +341,8 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   const narrowedGrant = await store.grant(account.id, grantId);
   assert.equal(narrowedGrant?.writeExpiresAt, originalDeadline);
   assert.deepEqual(narrowedGrant?.channels, [shared]);
+  assert.equal(narrowedGrant?.manageLibrary, false);
+  assert.equal((await invoke("fieldnote_create_channel", newChannel)).isError, true);
   assert.equal((await updateAccess(session, frontend, { scope: "selected", mode: "read", channels: [shared] })).status, 204);
   assert.equal((await updateAccess(session, frontend, retainDeadline)).status, 409);
   assert.deepEqual(await discoveredTools(), available);

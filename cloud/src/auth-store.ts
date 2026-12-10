@@ -12,6 +12,7 @@ export interface Grant {
   channels: string[];
   expiresAt: number;
   writeExpiresAt: number | null;
+  manageLibrary?: boolean;
 }
 
 interface GrantRow {
@@ -20,6 +21,7 @@ interface GrantRow {
   channel_ids: string;
   expires_at: number;
   write_expires_at: number | null;
+  manage_library: number;
 }
 
 function grantFromRow(row: GrantRow): Grant {
@@ -29,6 +31,7 @@ function grantFromRow(row: GrantRow): Grant {
     channels: JSON.parse(row.channel_ids) as string[],
     expiresAt: row.expires_at,
     writeExpiresAt: row.write_expires_at,
+    manageLibrary: row.manage_library === 1,
   };
 }
 
@@ -101,14 +104,14 @@ export class AuthStore {
 
   async createGrant(accountId: string, grant: Grant): Promise<void> {
     await this.db.prepare(`
-      INSERT INTO auth_mcp_grants (id, account_id, client_name, channel_ids, expires_at, write_expires_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(grant.id, accountId, grant.clientName, JSON.stringify(grant.channels), grant.expiresAt, grant.writeExpiresAt).run();
+      INSERT INTO auth_mcp_grants (id, account_id, client_name, channel_ids, expires_at, write_expires_at, manage_library)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(grant.id, accountId, grant.clientName, JSON.stringify(grant.channels), grant.expiresAt, grant.writeExpiresAt, grant.manageLibrary ? 1 : 0).run();
   }
 
   async grants(accountId: string): Promise<Grant[]> {
     const rows = await this.db.prepare(`
-      SELECT id, client_name, channel_ids, expires_at, write_expires_at FROM auth_mcp_grants
+      SELECT id, client_name, channel_ids, expires_at, write_expires_at, manage_library FROM auth_mcp_grants
       WHERE account_id = ? AND expires_at > ? ORDER BY expires_at DESC
     `).bind(accountId, Date.now()).all<GrantRow>();
     return rows.results.map(grantFromRow);
@@ -116,21 +119,24 @@ export class AuthStore {
 
   async grant(accountId: string, id: string): Promise<Grant | null> {
     const row = await this.db.prepare(`
-      SELECT id, client_name, channel_ids, expires_at, write_expires_at FROM auth_mcp_grants
+      SELECT id, client_name, channel_ids, expires_at, write_expires_at, manage_library FROM auth_mcp_grants
       WHERE account_id = ? AND id = ? AND expires_at > ?
     `).bind(accountId, id, Date.now()).first<GrantRow>();
     return row ? grantFromRow(row) : null;
   }
 
-  async changeGrant(accountId: string, id: string, channels: string[], writeExpiresAt: number | "keep" | null): Promise<boolean> {
+  async changeGrant(
+    accountId: string, id: string, channels: string[], writeExpiresAt: number | "keep" | null, manageLibrary: boolean,
+  ): Promise<boolean> {
     const now = Date.now();
     const updated = await this.db.prepare(`
       UPDATE auth_mcp_grants SET channel_ids = ?1,
-        write_expires_at = CASE WHEN ?2 = 'keep' THEN write_expires_at ELSE min(?2, expires_at) END
+        write_expires_at = CASE WHEN ?2 = 'keep' THEN write_expires_at ELSE min(?2, expires_at) END,
+        manage_library = ?6
       WHERE account_id = ?3 AND id = ?4 AND expires_at > ?5
         AND (?2 IS NOT 'keep' OR write_expires_at > ?5)
       RETURNING id
-    `).bind(JSON.stringify(channels), writeExpiresAt, accountId, id, now).first<string>("id");
+    `).bind(JSON.stringify(channels), writeExpiresAt, accountId, id, now, manageLibrary ? 1 : 0).first<string>("id");
     return updated !== null;
   }
 
