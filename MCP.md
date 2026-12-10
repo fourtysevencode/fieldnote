@@ -8,7 +8,7 @@ Open **MCP → Hosted MCP (OAuth)…** on the Mac. Sign in and enable Cloud Sync
 
 The approval form defaults to read and write for all synced channels outside Trash, including future channels. Choose read-only access, an earlier write expiry, or specific channels if you want to limit the grant. Write access edits the Markdown of existing channels. In the [web account dashboard](https://fieldnote.ronakbuilds.tech/account), choose **Change access** beside a connected app to change its permissions, or **Disconnect** to revoke them. The Mac app can be closed while a client uses hosted MCP.
 
-Hosted MCP checks current permissions on each request. If ChatGPT still shows the old read-only tool list, check that its server URL matches the hosted MCP URL in the Fieldnote dashboard. Open Fieldnote in ChatGPT’s plugin settings, select **Refresh**, and start a new chat. Once ChatGPT discovers the edit tool, later Fieldnote permission changes take effect without another refresh. [ChatGPT Plugins](https://chatgpt.com/plugins) · [OpenAI’s refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
+Hosted MCP checks current permissions on each request. If ChatGPT still shows the old read-only tool list, check that its server URL matches the hosted MCP URL in the Fieldnote dashboard. Open Fieldnote in ChatGPT’s plugin settings, select **Refresh tools**, and start a new chat. Once ChatGPT discovers the edit tool, later Fieldnote permission changes take effect without another refresh. [ChatGPT Plugins](https://chatgpt.com/plugins) · [OpenAI’s refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
 
 ## Online MCP
 

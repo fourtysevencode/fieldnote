@@ -1,5 +1,6 @@
 import "./style.css";
 import "./walkthrough.css";
+import { startWalkthrough } from "./walkthrough.js";
 
 const page = document.querySelector("#content");
 const onAccount = /^\/account\/?$/.test(window.location.pathname);
@@ -12,35 +13,9 @@ if (onAccount) {
   startAccount();
 } else {
   const walkthrough = document.querySelector("[data-walkthrough]");
-  if (window.location.hash === "#features") walkthrough.scrollIntoView();
+  const landingAnchor = ["#features", "#chatgpt-demo"].includes(window.location.hash);
+  if (landingAnchor) document.getElementById(window.location.hash.slice(1)).scrollIntoView();
   startWalkthrough(walkthrough);
-}
-
-function startWalkthrough(walkthrough) {
-  const demo = walkthrough.querySelector(".demo-window");
-  const steps = [...walkthrough.querySelectorAll("[data-step]")];
-  const stacked = window.matchMedia("(max-width: 52rem)");
-  let frame = 0;
-
-  function update() {
-    frame = 0;
-    const viewport = window.innerHeight;
-    const bounds = demo.getBoundingClientRect();
-    const cue = stacked.matches
-      ? Math.min(bounds.bottom + 40, viewport * 0.8)
-      : Math.min(bounds.top + bounds.height / 2, viewport * 0.48);
-    const step = steps.findLast(item => item.getBoundingClientRect().top <= cue) ?? steps[0];
-    if (demo.dataset.scene !== step.dataset.step) demo.dataset.scene = step.dataset.step;
-  }
-
-  function queueUpdate() {
-    if (!frame) frame = requestAnimationFrame(update);
-  }
-
-  window.addEventListener("scroll", queueUpdate, { passive: true });
-  window.addEventListener("resize", queueUpdate);
-  window.addEventListener("pageshow", queueUpdate);
-  queueUpdate();
 }
 
 function startAccount() {
@@ -63,10 +38,17 @@ function startAccount() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error("Account request failed");
+    if (!response.ok) throw new Error("Account request failed", { cause: response.status });
   }
 
-  function connectionRow(grant, channels) {
+  async function fetchSession() {
+    const response = await fetch("/api/account/session", { cache: "no-store" });
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error("Account unavailable");
+    return { ...await response.json(), mcpURL: response.headers.get("X-Fieldnote-MCP-URL") };
+  }
+
+  function connectionRow(grant, channels, saved = false) {
     const row = document.createElement("li");
     const details = document.createElement("div");
     const name = document.createElement("strong");
@@ -77,7 +59,7 @@ function startAccount() {
     const scope = grant.channels?.includes("*") ? "All channels" : `${count} ${count === 1 ? "channel" : "channels"}`;
     const writeExpiry = new Date(grant.writeExpiresAt);
     const level = grant.mode === "edit" && Number.isFinite(writeExpiry.getTime())
-      ? `${scope} · Edit until ${writeExpiry.toLocaleString()}`
+      ? `${scope} · Read and write until ${writeExpiry.toLocaleString()}`
       : `${scope} · Read only`;
     const expiry = new Date(grant.expiresAt);
     summary.textContent = Number.isFinite(expiry.getTime())
@@ -99,12 +81,39 @@ function startAccount() {
         button.disabled = false;
       }
     });
-    details.append(name, summary, accessEditor(grant, channels, name.textContent));
+    const editor = accessEditor(grant, channels, name.textContent, async () => {
+      const session = await fetchSession();
+      const updated = session?.grants.find(item => item.id === grant.id);
+      if (!updated) throw new Error("Connection unavailable");
+      if (!row.isConnected) return;
+      const restoreFocus = document.activeElement === document.body || row.contains(document.activeElement);
+      const replacement = connectionRow(updated, session.channels ?? [], true);
+      row.replaceWith(replacement);
+      if (restoreFocus) replacement.querySelector("summary").focus();
+    });
+    details.append(name, summary);
+    if (saved) {
+      const confirmation = document.createElement("p");
+      confirmation.className = "grant-confirmation";
+      confirmation.id = `grant-confirmation-${grant.id}`;
+      confirmation.textContent = "Access saved.";
+      editor.open = true;
+      const toggle = editor.querySelector("summary");
+      toggle.setAttribute("aria-describedby", confirmation.id);
+      function clearConfirmation() {
+        confirmation.hidden = true;
+        toggle.removeAttribute("aria-describedby");
+      }
+      editor.addEventListener("change", clearConfirmation);
+      editor.addEventListener("submit", clearConfirmation);
+      details.append(confirmation);
+    }
+    details.append(editor);
     row.append(details, button);
     return row;
   }
 
-  function accessEditor(grant, channels, name) {
+  function accessEditor(grant, channels, name, refreshGrant) {
     const details = document.createElement("details");
     const toggle = document.createElement("summary");
     toggle.textContent = "Change access";
@@ -124,6 +133,7 @@ function startAccount() {
     const access = select("Access", [["write", "Read and write"], ["read", "Read only"]]);
     access.value = grant.mode === "edit" ? "write" : "read";
     const duration = select("Write access expires", [
+      ...(grant.mode === "edit" ? [["keep", "Keep current expiry"]] : []),
       ["connection", "When this connection ends"], ["day", "After 24 hours"], ["hour", "After one hour"],
     ]);
     const scope = select("Channels", [["all", "All channels, including future channels"], ["selected", "Specific channels"]]);
@@ -153,21 +163,42 @@ function startAccount() {
     const save = document.createElement("button");
     save.className = "button secondary";
     save.textContent = "Save access";
-    form.append(save);
+    const feedback = document.createElement("p");
+    feedback.className = "grant-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.id = `grant-feedback-${grant.id}`;
+    duration.setAttribute("aria-describedby", feedback.id);
+    const actions = document.createElement("div");
+    actions.className = "grant-actions";
+    actions.append(save, feedback);
+    form.append(actions);
     form.addEventListener("submit", async event => {
       event.preventDefault();
+      if (save.disabled) return;
       const selected = scope.value === "all" ? [] : [...selection.querySelectorAll("input:checked")].map(choice => choice.value);
       if (scope.value === "selected" && (!selected.length || selected.length > 100)) {
-        message("Choose between 1 and 100 channels, or select all channels.");
+        feedback.textContent = "Choose between 1 and 100 channels, or select all channels.";
         return;
       }
       save.disabled = true;
+      feedback.textContent = "Saving access…";
       try {
         await mutate("access", { id: grant.id, mode: access.value, scope: scope.value, duration: duration.value, channels: selected });
-        await load(`Access updated for ${name}.`);
-      } catch {
-        message("Could not update this connection. Try again.");
+      } catch (error) {
+        const needsExpiry = error.cause === 409 && access.value === "write" && duration.value === "keep";
+        feedback.textContent = needsExpiry
+          ? "The previous write permission is no longer active. Choose a new expiry and save again."
+          : "Could not update this connection. Try again.";
         save.disabled = false;
+        if (document.activeElement === document.body) (needsExpiry ? duration : save).focus();
+        return;
+      }
+      try {
+        await refreshGrant();
+      } catch {
+        feedback.textContent = "Access saved. Reload this page to see the current permissions.";
+        save.disabled = false;
+        if (document.activeElement === document.body) save.focus();
       }
     });
     details.append(toggle, form);
@@ -176,25 +207,23 @@ function startAccount() {
 
   async function load(success) {
     try {
-      const response = await fetch("/api/account/session", { cache: "no-store" });
-      if (response.status === 401) {
+      const session = await fetchSession();
+      if (!session) {
         signedIn.hidden = true;
         signedOut.hidden = false;
         const failedSignIn = new URLSearchParams(location.search).has("error");
         message(success || (failedSignIn ? "Sign-in could not be completed. Try again." : ""));
         return;
       }
-      if (!response.ok) throw new Error("Account unavailable");
-      const { account, grants, channels = [] } = await response.json();
+      const { account, grants, channels = [], mcpURL } = session;
       document.querySelector("#account-name").textContent = account.name || account.email || "Fieldnote account";
       const email = document.querySelector("#account-email");
       email.textContent = account.name ? account.email || "" : "";
       email.hidden = !email.textContent;
       connectionList.replaceChildren(...grants.map(grant => connectionRow(grant, channels)));
       document.querySelector("#no-connections").hidden = grants.length > 0;
-      const url = response.headers.get("X-Fieldnote-MCP-URL");
-      endpoint.hidden = !url;
-      document.querySelector("#mcp-url").textContent = url || "";
+      endpoint.hidden = !mcpURL;
+      document.querySelector("#mcp-url").textContent = mcpURL || "";
       signedOut.hidden = true;
       signedIn.hidden = false;
       message(success || "");

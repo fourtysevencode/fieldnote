@@ -34,33 +34,16 @@
       </div>
     </footer>
     <template id="landing">
-      <section class="container hero" aria-labelledby="hero-title">
-        <div class="hero-layout">
-          <div class="hero-intro" data-enter>
-            <h1 id="hero-title">A notebook<br /> for your Mac.</h1>
-            <p class="hero-copy">Write in Markdown, organize notes in channels, and jump to any note with ⌘K. Your library lives on your Mac, with optional cloud sync.</p>
-            <div class="download">
-              <a class="button primary" href="https://github.com/fourtysevencode/fieldnote/releases/latest">
-                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.5v10m-3.5-3.5 3.5 3.5L13.5 9M3.5 13v3.5h13V13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                Download for Mac
-              </a>
-              <p>macOS 14 or later</p>
-            </div>
-          </div>
-          <div class="hero-art" aria-hidden="true">
-            <img class="hero-icon" src="/fieldnote-icon.png" width="384" height="384" alt="" fetchpriority="high" />
-          </div>
-        </div>
-      </section>
-      <section class="container walkthrough" id="features" data-walkthrough aria-label="Fieldnote features">
-        <div class="demo-window" data-scene="channels" aria-hidden="true">
+      <div class="container walkthrough" data-walkthrough>
+        <div class="demo-window" data-scene="overview" aria-hidden="true">
           <div class="demo-toolbar">
             <span class="demo-brand"><img src="/fieldnote-icon.png" width="28" height="28" alt="" />Fieldnote</span>
             <span class="demo-shortcut">Quick Search <kbd>⌘K</kbd></span>
+            <span class="demo-progress"></span>
           </div>
           <div class="demo-workspace">
             <div class="demo-sidebar">
-              <strong>Field notes</strong>
+              <strong>Field notes</strong><span class="demo-pinned">Pinned channels</span>
               <ul>
                 <li class="demo-channel selected"><span>#</span> journal</li>
                 <li class="demo-channel"><span>#</span> coast</li>
@@ -75,7 +58,7 @@
                   <p>Take the cliff path before the tide comes in.</p>
                   <ul class="demo-checklist">
                     <li><span class="demo-check checked"></span> Pack the kit</li>
-                    <li><span class="demo-check"></span> Check the tide</li>
+                    <li><span class="demo-check" data-demo-task></span> Check the tide</li>
                   </ul>
                 </div>
                 <div class="demo-note demo-live">
@@ -84,19 +67,19 @@
                     <p class="demo-note-heading">Coast walk</p>
                     <ul class="demo-checklist">
                       <li><span class="demo-check checked"></span> Pack the kit</li>
-                      <li><span class="demo-check"></span> Check the tide</li>
+                      <li><span class="demo-check" data-demo-task></span> Check the tide</li>
                     </ul>
                   </div>
                   <div class="demo-markdown">
                     <p class="demo-label">Markdown</p>
-                    <code><strong># Coast walk</strong><br /><br />- [x] Pack the kit<br />- [ ] Check the tide</code>
+                    <code><strong># Coast walk</strong><br /><br />- [x] Pack the kit<br />- [<span data-demo-markdown-check> </span>] Check the tide</code>
                   </div>
                 </div>
               </div>
             </div>
           </div>
           <div class="demo-shade"></div>
-          <div class="demo-search">
+          <div class="demo-search demo-overlay">
             <div class="demo-query">
               <svg width="17" height="17" viewBox="0 0 16 16" fill="none"><circle cx="6.75" cy="6.75" r="4.1" stroke="currentColor" stroke-width="1.5" /><path d="m10 10 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
               <span>coast</span><kbd>esc</kbd>
@@ -104,41 +87,76 @@
             <div class="demo-result selected"><span>#</span> coast</div>
             <div class="demo-result"><span>#</span> journal</div>
           </div>
-        </div>
-        <div class="walkthrough-steps">
-          <article class="walkthrough-step" data-step="channels">
-            <h2>Give every note<br /> a channel.</h2>
-            <p>Group related <strong>#channels</strong> into servers and keep your most-used notes pinned.</p>
-          </article>
-          <article class="walkthrough-step" data-step="markdown">
-            <h2>See your Markdown<br /> take shape.</h2>
-            <p>Write on the right and see the formatted note update on the left in Live View.</p>
-          </article>
-          <article class="walkthrough-step" data-step="search">
-            <h2>Find it with <kbd>⌘K</kbd></h2>
-            <p>Search your notes from anywhere in Fieldnote. Use the arrow keys to pick a result and Return to open it.</p>
-          </article>
-        </div>
-      </section>
-      <section class="features" aria-labelledby="features-title">
-        <div class="container feature-layout">
-          <h2 id="features-title">Your notes,<br /> within reach.</h2>
-          <div class="feature-list">
-            <article>
-              <h3>Write offline</h3>
-              <p>Search, edit, and browse your full library with or without a connection.</p>
-            </article>
-            <article>
-              <h3>Pick up on another Mac</h3>
-              <p>Turn on sync in Fieldnote’s settings to carry your library across your Macs.</p>
-            </article>
-            <article>
-              <h3>Share channels with ChatGPT</h3>
-              <p>Connect ChatGPT to your synced notes and manage its access from <a href="/account">your account</a>.</p>
-            </article>
+          <div class="demo-sync demo-overlay">
+            <div class="demo-overlay-header">Cloud Sync</div>
+            <div class="demo-sync-row">
+              <span class="demo-sync-icon">
+                <svg width="19" height="19" viewBox="0 0 20 20" fill="none"><rect x="3.5" y="4.5" width="13" height="9" rx="1.3" stroke="currentColor" stroke-width="1.3"/><path d="M2 16h16" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              </span>
+              <div><strong>On this Mac</strong><p>Saved locally</p></div>
+            </div>
+            <div class="demo-sync-row">
+              <span class="demo-sync-icon">
+                <svg width="19" height="19" viewBox="0 0 20 20" fill="none"><path d="M5.5 14.5h9.3a3.2 3.2 0 0 0 .2-6.4 4.6 4.6 0 0 0-8.7.9h-.8a2.8 2.8 0 0 0 0 5.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+              </span>
+              <div><strong>In the cloud</strong><p>Syncs when you reconnect</p></div>
+            </div>
+          </div>
+          <div class="demo-mcp demo-overlay">
+            <div class="demo-overlay-header"><span>ChatGPT</span><span class="demo-mcp-link">Fieldnote MCP</span></div>
+            <p class="demo-mcp-prompt">Mark “Check the tide” done in #journal.</p>
+            <div class="demo-mcp-result">
+              <span data-demo-tool-name>Sample request</span>
+              <strong data-demo-tool-result>Waiting to read #journal</strong>
+              <p data-demo-tool-detail>Run the demo to see what the connection can do.</p>
+            </div>
           </div>
         </div>
-      </section>
+        <div class="walkthrough-steps">
+          <section class="walkthrough-step walkthrough-intro" data-step="overview" aria-labelledby="hero-title">
+            <h1 id="hero-title">A notebook<br /> for your Mac.</h1>
+            <p>Write in Markdown, organize notes in channels, and jump to any note with ⌘K. Your library lives on your Mac, with optional cloud sync.</p>
+            <div class="download">
+              <a class="button primary" href="https://github.com/fourtysevencode/fieldnote/releases/latest">
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.5v10m-3.5-3.5 3.5 3.5L13.5 9M3.5 13v3.5h13V13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                Download for Mac
+              </a>
+              <p>macOS 14 or later</p>
+            </div>
+          </section>
+          <section class="walkthrough-step" id="features" data-step="channels" aria-labelledby="channels-title">
+            <h2 id="channels-title">Give every note a channel.</h2>
+            <p>Group related <strong>#channels</strong> into servers and keep your most-used notes pinned.</p>
+          </section>
+          <section class="walkthrough-step" data-step="markdown" aria-labelledby="markdown-title">
+            <h2 id="markdown-title">See your Markdown take shape.</h2>
+            <p>Write on the right and see the formatted note update on the left in Live View.</p>
+          </section>
+          <section class="walkthrough-step" data-step="search" aria-labelledby="search-title">
+            <h2 id="search-title">Find it with <kbd>⌘K</kbd></h2>
+            <p>Search your notes from anywhere in Fieldnote. Use the arrow keys to pick a result and Return to open it.</p>
+          </section>
+          <section class="walkthrough-step" data-step="sync" aria-labelledby="sync-title">
+            <h2 id="sync-title">Write offline. Sync when you’re back.</h2>
+            <p>Search and edit your library offline. Turn on Cloud Sync to pick up where you left off on another Mac.</p>
+          </section>
+          <section class="walkthrough-step walkthrough-mcp" id="chatgpt-demo" data-step="mcp" aria-labelledby="mcp-demo-title">
+            <h2 id="mcp-demo-title">Bring your notes into ChatGPT.</h2>
+            <p>Choose which synced channels it can read or edit. This demo uses a sample note.</p>
+            <div class="mcp-demo-actions">
+              <button class="button secondary" type="button" data-demo-action>Read sample note</button>
+            </div>
+            <p class="mcp-demo-status" data-demo-status role="status"></p>
+          </section>
+          <section class="walkthrough-step walkthrough-outro" data-step="finish" aria-labelledby="outro-title">
+            <h2 id="outro-title">Start with one note.</h2>
+            <div class="download">
+              <a class="button primary" href="https://github.com/fourtysevencode/fieldnote/releases/latest">Download for Mac</a>
+              <a class="text-link" href="/account">Manage your connections</a>
+            </div>
+          </section>
+        </div>
+      </div>
     </template>
     <template id="account">
       <div class="container account-page">
@@ -165,6 +183,10 @@
             <p>Update an app’s permissions or disconnect it to end its access.</p>
             <ul class="connections" id="connections"></ul>
             <p id="no-connections" class="empty" hidden>No apps are connected.</p>
+            <details class="connection-help">
+              <summary>ChatGPT still showing the old tools?</summary>
+              <p>In <a href="https://chatgpt.com/plugins">ChatGPT’s plugin settings</a>, check that Fieldnote uses the hosted MCP URL below. Choose <strong>Refresh tools</strong>, then start a new chat.</p>
+            </details>
           </section>
           <section class="panel" aria-labelledby="connect-title">
             <h2 id="connect-title">Connect ChatGPT</h2>
