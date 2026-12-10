@@ -1,18 +1,29 @@
+const checkPrompt = "Check the tide";
+const addPrompt = "Add Pack a rain jacket";
+
+const chatFrames = [
+  { at: 0, draft: checkPrompt, revision: 1 },
+  { at: 0.14, prompt: checkPrompt, reply: "Checking #journal…", revision: 1 },
+  { at: 0.27, prompt: checkPrompt, reply: "I found “Check the tide”. I’ll check it off.", revision: 1 },
+  { at: 0.4, prompt: checkPrompt, reply: "“Check the tide” is checked off in #journal.", revision: 2 },
+  {
+    at: 0.54, draft: addPrompt, prompt: checkPrompt,
+    reply: "“Check the tide” is checked off in #journal.", revision: 2,
+  },
+  { at: 0.67, prompt: addPrompt, reply: "I’ll add “Pack a rain jacket” as a new task.", revision: 2 },
+  { at: 0.8, prompt: addPrompt, reply: "Added “Pack a rain jacket” to #journal.", revision: 3 },
+];
+
 export function startWalkthrough(walkthrough) {
   const demo = walkthrough.querySelector(".demo-window");
-  const chat = demo.querySelector(".demo-mcp");
   const progressBar = demo.querySelector(".demo-progress");
   const steps = [...walkthrough.querySelectorAll("[data-step]")];
-  const chatStep = walkthrough.querySelector('[data-step="mcp"]');
+  const chatIndex = steps.findIndex(step => step.dataset.step === "mcp");
+  const caption = steps[chatIndex].querySelector(".walkthrough-mcp-copy");
   const stacked = window.matchMedia("(max-width: 52rem)");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const renderChat = checklistRenderer(demo);
   let frame = 0;
-
-  function setScene(scene) {
-    if (demo.dataset.scene === scene) return;
-    demo.dataset.scene = scene;
-    chat.inert = scene !== "mcp";
-  }
 
   function update() {
     frame = 0;
@@ -23,12 +34,14 @@ export function startWalkthrough(walkthrough) {
       : Math.min(bounds.top + bounds.height / 2, viewport * 0.5);
     const positions = steps.map(step => step.getBoundingClientRect().top);
     const active = positions.findLastIndex(top => top <= cue);
-    let scene = steps[Math.max(0, active)].dataset.step;
-    if (chat.contains(document.activeElement)) {
-      const chapter = chatStep.getBoundingClientRect();
-      if (chapter.top < viewport && chapter.bottom > 0) scene = "mcp";
-    }
-    setScene(scene);
+    const scene = steps[Math.max(0, active)].dataset.step;
+    if (demo.dataset.scene !== scene) demo.dataset.scene = scene;
+
+    const pin = stacked.matches ? bounds.bottom : bounds.top;
+    const end = positions[chatIndex + 1] - Math.max(cue - pin, caption.offsetHeight);
+    const chatProgress = (pin - positions[chatIndex]) / Math.max(1, end - positions[chatIndex]);
+    renderChat(chatFrames.findLast(state => state.at <= chatProgress) ?? chatFrames[0]);
+
     if (!reducedMotion.matches) {
       const span = positions.at(-1) - positions[0];
       const progress = Math.min(1, Math.max(0, (cue - positions[0]) / span));
@@ -40,190 +53,57 @@ export function startWalkthrough(walkthrough) {
     if (!frame) frame = requestAnimationFrame(update);
   }
 
-  chat.addEventListener("focusout", queueUpdate);
   window.addEventListener("scroll", queueUpdate, { passive: true });
   window.addEventListener("resize", queueUpdate);
   window.addEventListener("pageshow", queueUpdate);
   reducedMotion.addEventListener("change", queueUpdate);
   document.fonts.ready.then(queueUpdate);
-  queueUpdate();
-
-  startChecklistDemo(walkthrough, demo, chat, () => setScene("mcp"), reducedMotion);
+  update();
 }
 
-function startChecklistDemo(walkthrough, demo, chat, showChat, reducedMotion) {
-  const composer = chat.querySelector("[data-demo-composer]");
-  const input = composer.querySelector("textarea");
-  const submit = composer.querySelector("button");
-  const sendIcon = submit.querySelector("[data-send-icon]");
-  const approveLabel = submit.querySelector("[data-approve-label]");
-  const thread = chat.querySelector("[data-demo-thread]");
-  const prompt = thread.querySelector("[data-demo-prompt]");
-  const answer = thread.querySelector("[data-demo-answer]");
-  const reply = answer.querySelector("[data-demo-reply]");
-  const revision = chat.querySelector("[data-demo-revision]");
-  const liveList = chat.querySelector("[data-demo-checklist]");
+function checklistRenderer(demo) {
+  const draft = demo.querySelector("[data-demo-draft]");
+  const thread = demo.querySelector("[data-demo-thread]");
+  const prompt = demo.querySelector("[data-demo-prompt]");
+  const answer = demo.querySelector("[data-demo-answer]");
+  const reply = demo.querySelector("[data-demo-reply]");
+  const revision = demo.querySelector("[data-demo-revision]");
   const lists = demo.querySelectorAll("[data-demo-checklist]");
   const markdown = demo.querySelector("[data-demo-markdown]");
-  const status = walkthrough.querySelector("[data-demo-status]");
-  let tasks = initialTasks();
-  let pending = null;
-  let timer = 0;
-  let version = 1;
+  let previous;
 
-  function initialTasks() {
-    return [{ label: "Pack the kit", checked: true }, { label: "Check the tide", checked: false }];
-  }
+  return state => {
+    if (state === previous) return;
+    draft.textContent = state.draft ?? "Message ChatGPT";
+    draft.classList.toggle("is-placeholder", !state.draft);
+    prompt.textContent = state.prompt ?? "";
+    prompt.hidden = !state.prompt;
+    reply.textContent = state.reply ?? "";
+    answer.hidden = !state.reply;
 
-  function renderChecklist(changed = -1) {
-    for (const list of lists) {
-      list.replaceChildren(...tasks.map((task, index) => {
-        const item = document.createElement("li");
-        const check = document.createElement("span");
-        const label = document.createElement("span");
-        check.className = task.checked ? "demo-check checked" : "demo-check";
-        check.setAttribute("aria-hidden", "true");
-        label.textContent = task.label;
-        item.setAttribute("aria-label", `${task.label}, ${task.checked ? "done" : "to do"}`);
-        if (index === changed) item.className = "demo-item-updated";
-        item.append(check, label);
-        return item;
-      }));
+    if (state.revision !== previous?.revision) {
+      const tasks = [
+        { label: "Pack the kit", checked: true },
+        { label: checkPrompt, checked: state.revision >= 2 },
+      ];
+      if (state.revision === 3) tasks.push({ label: "Pack a rain jacket", checked: false });
+
+      const changed = state.revision > previous?.revision ? state.revision - 1 : -1;
+      for (const list of lists) {
+        list.replaceChildren(...tasks.map(({ label, checked }, index) => {
+          const item = document.createElement("li");
+          const check = document.createElement("span");
+          check.className = checked ? "demo-check checked" : "demo-check";
+          if (index === changed) item.className = "demo-item-updated";
+          item.append(check, label);
+          return item;
+        }));
+        list.scrollTop = changed >= 0 ? list.scrollHeight : 0;
+      }
+      markdown.textContent = "# Coast walk\n\n" + tasks.map(({ label, checked }) => `- [${checked ? "x" : " "}] ${label}`).join("\n");
+      revision.textContent = state.revision === 1 ? "Revision 1" : `Updated · Revision ${state.revision}`;
     }
-    markdown.textContent = "# Coast walk\n\n" + tasks.map(task => `- [${task.checked ? "x" : " "}] ${task.label}`).join("\n");
-    revision.textContent = version === 1 ? "Revision 1" : `Updated · Revision ${version}`;
-    if (changed >= 0) {
-      const item = liveList.children[changed];
-      const listBounds = liveList.getBoundingClientRect();
-      const itemBounds = item.getBoundingClientRect();
-      if (itemBounds.bottom > listBounds.bottom) liveList.scrollTop += itemBounds.bottom - listBounds.bottom;
-      if (itemBounds.top < listBounds.top) liveList.scrollTop += itemBounds.top - listBounds.top;
-    }
-  }
-
-  function setBusy(busy) {
-    submit.setAttribute("aria-disabled", String(busy));
-    input.readOnly = busy || pending !== null;
-  }
-
-  function setApproval(needed) {
-    sendIcon.toggleAttribute("hidden", needed);
-    approveLabel.hidden = !needed;
-    submit.setAttribute("aria-label", needed ? "Approve sample edit" : "Send sample message");
-  }
-
-  function respond(message) {
-    reply.textContent = message;
-    answer.hidden = false;
-    status.textContent = message;
     thread.scrollTop = thread.scrollHeight;
-  }
-
-  function moveToReply(next) {
-    if (reducedMotion.matches) {
-      next();
-      setBusy(false);
-      return;
-    }
-    setBusy(true);
-    timer = window.setTimeout(() => {
-      timer = 0;
-      next();
-      setBusy(false);
-    }, 420);
-  }
-
-  function requestedChange(message) {
-    const adding = /^add\s+(.+)$/i.exec(message);
-    if (adding) {
-      const label = adding[1].trim();
-      if (tasks.some(task => task.label.toLowerCase() === label.toLowerCase())) {
-        return { message: `“${label}” is already on the checklist.` };
-      }
-      return { label, index: tasks.length, add: true };
-    }
-    const checked = /^(?:check(?: off)?|tick(?: off)?)\s+(.+)$/i.exec(message)?.[1];
-    const index = tasks.findIndex(task => task.label.toLowerCase() === message.toLowerCase()
-      || task.label.toLowerCase() === checked?.toLowerCase());
-    if (index === -1) return { message: "Try “Check the tide” or “Add Pack a rain jacket”." };
-    const task = tasks[index];
-    if (task.checked) return { message: `“${task.label}” is already checked off.` };
-    return { label: task.label, index, add: false };
-  }
-
-  input.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    composer.requestSubmit();
-  });
-
-  composer.addEventListener("submit", event => {
-    event.preventDefault();
-    if (timer) return;
-    if (pending) {
-      const { label, index, add } = pending;
-      respond("Updating #journal…");
-      moveToReply(() => {
-        if (add) tasks.push({ label, checked: false });
-        else tasks[index].checked = true;
-        version++;
-        pending = null;
-        setApproval(false);
-        renderChecklist(index);
-        respond(add ? `Added “${label}” to #journal.` : `Checked off “${label}” in #journal.`);
-      });
-      return;
-    }
-
-    const message = input.value.trim().replace(/\s+/g, " ");
-    if (!message) {
-      input.focus();
-      return;
-    }
-    const change = requestedChange(message);
-    prompt.textContent = message;
-    prompt.hidden = false;
-    input.value = "";
-    respond("Reading #journal…");
-    moveToReply(() => {
-      if (change.message) {
-        respond(change.message);
-        return;
-      }
-      pending = change;
-      setApproval(true);
-      respond(change.add
-        ? `Ready to add “${change.label}” to the checklist. Approve the edit to save it.`
-        : `Found “${change.label}”. Approve the edit to check it off.`);
-    });
-  });
-
-  for (const example of walkthrough.querySelectorAll("[data-demo-example]")) {
-    example.addEventListener("click", () => {
-      if (timer || pending) {
-        status.textContent = "Approve the current edit or reset the demo before choosing another message.";
-        return;
-      }
-      showChat();
-      input.value = example.dataset.demoExample;
-      submit.focus({ preventScroll: true });
-    });
-  }
-
-  walkthrough.querySelector("[data-demo-reset]").addEventListener("click", () => {
-    window.clearTimeout(timer);
-    timer = 0;
-    tasks = initialTasks();
-    pending = null;
-    version = 1;
-    input.value = "Check the tide";
-    prompt.hidden = true;
-    answer.hidden = true;
-    setApproval(false);
-    setBusy(false);
-    renderChecklist();
-    status.textContent = "Sample checklist reset.";
-  });
-
-  renderChecklist();
+    previous = state;
+  };
 }
