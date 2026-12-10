@@ -7,8 +7,10 @@ page.append(template.content.cloneNode(true));
 
 if (onAccount) {
   document.title = "Your account — Fieldnote";
-  document.querySelector("nav a").setAttribute("aria-current", "page");
+  document.querySelector(".account-link").setAttribute("aria-current", "page");
   startAccount();
+} else if (window.location.hash === "#features") {
+  document.querySelector("#features").scrollIntoView();
 }
 
 function startAccount() {
