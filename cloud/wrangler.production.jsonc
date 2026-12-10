@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fieldnote-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["23 3 * * *"] },
+  "vars": {
+    "WORKER_ORIGIN": "https://fieldnote-cloud.rxx4u.workers.dev",
+    "FRONTEND_ORIGIN": "https://fieldnote.ronakbuilds.tech"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fieldnote", "database_id": "9d282b45-b0a3-43ac-b315-058b542fc982", "migrations_dir": "migrations" }
+  ],
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "7163d17c10ba48ad92d1208ceaed0172" }
+  ]
+}

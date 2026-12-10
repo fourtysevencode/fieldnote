@@ -10,6 +10,8 @@ For the pilot, keep the Google client in testing mode with a small cohort and mo
 
 The Vercel production origin is `https://fieldnote.ronakbuilds.tech`. Use it as the Worker’s `FRONTEND_ORIGIN` and register `https://fieldnote.ronakbuilds.tech/api/account/callback` as the frontend Google OAuth redirect URI. Use a stable Cloudflare Workers origin for the API and reserve its exact HTTPS URL before registering the Worker callback. Keep the Google credentials and bootstrap token in managed secrets.
 
+The production Worker is `https://fieldnote-cloud.rxx4u.workers.dev`. Its deployment bindings are in `cloud/wrangler.production.jsonc`. For production Wrangler commands below, pass `--config wrangler.production.jsonc` from `cloud/`. The default config remains available for local development.
+
 1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). After deploying the Worker, set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
 2. Install the Worker dependencies, then create the production D1 database and KV namespace.
 
