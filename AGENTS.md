@@ -31,3 +31,12 @@ GitHub releases used by the updater need both `Fieldnote-macOS-<version>.zip` an
 - `cloud/` contains the Cloudflare Worker, D1 migrations, OAuth server, and hosted MCP. Run `npm ci && npm run typecheck && npm test` there. Hosted MCP starts with selected-channel read access. Verify revocation, token audience separation, and revision checks for explicitly approved edits.
 - `web/` is the Vercel project root. Run `npm ci && npm test && npm run build` there. Set the server-side `FIELDNOTE_WORKER_ORIGIN` to the deployed Worker before testing account routes. Use stable production origins for the Google OAuth callbacks. See [Fieldnote Cloud deployment](docs/cloud.md) for provisioning and verification.
 - A temporary anonymous Vercel deployment can verify frontend delivery. An authenticated Vercel project and deployed Worker are required to verify the production account and ChatGPT flows.
+
+## Remaining production setup and verification
+
+Use the [cloud deployment guide](docs/cloud.md) to confirm which steps are already complete.
+
+- [ ] Deploy the Worker with production D1 and OAuth KV bindings, apply the remote D1 migrations, and set `WORKER_ORIGIN` and `FRONTEND_ORIGIN` to the stable HTTPS origins. In Vercel, set the Production variable `FIELDNOTE_WORKER_ORIGIN` to the Worker origin and redeploy.
+- [ ] Configure one Google OAuth Web application client for both sign-in flows. Register `/api/account/callback` on the Vercel origin and `/oauth/google/callback` on the Worker origin. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as Worker secrets. Add pilot testers or complete Google's production consent setup for public access.
+- [ ] Provision the public Mac OAuth client with the one-time Worker bootstrap. Verify the published Mac build has the Worker URL and public client ID. If needed, enter them under **Settings → Account and Sync…** and bundle them in the next signed release.
+- [ ] Sign in to `/account` and the Mac app with the same Google account. Use disposable notes to verify the native smoke suites, two-Mac offline edits and conflict recovery, and hosted ChatGPT reads, approved Markdown edits, and revocation with the Mac closed.
