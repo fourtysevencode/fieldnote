@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Fieldnote is a local-first Markdown notebook for macOS with optional sync and ChatGPT access." />
-    <meta name="theme-color" content="#0c0c0c" />
+    <meta name="theme-color" content="#000000" />
     <meta name="page-type" content="software" />
     <meta name="site-kind" content="software" />
     <link rel="icon" type="image/png" href="/fieldnote-icon.png" />
@@ -47,15 +47,80 @@
               <p>macOS 14 or later</p>
             </div>
           </div>
-          <div class="icon-study" aria-hidden="true">
+          <div class="hero-art" aria-hidden="true">
             <img class="hero-icon" src="/fieldnote-icon.png" width="384" height="384" alt="" fetchpriority="high" />
           </div>
         </div>
-        <figure class="product">
-          <img src="/fieldnote.webp" width="1800" height="1184" alt="The Fieldnote Mac app with a channel list on the left and a live Markdown preview beside the editor." />
-        </figure>
       </section>
-      <section class="features" id="features" aria-labelledby="features-title">
+      <section class="container walkthrough" id="features" data-walkthrough aria-label="Fieldnote features">
+        <div class="demo-window" data-scene="channels" aria-hidden="true">
+          <div class="demo-toolbar">
+            <span class="demo-brand"><img src="/fieldnote-icon.png" width="28" height="28" alt="" />Fieldnote</span>
+            <span class="demo-shortcut">Quick Search <kbd>⌘K</kbd></span>
+          </div>
+          <div class="demo-workspace">
+            <div class="demo-sidebar">
+              <strong>Field notes</strong>
+              <ul>
+                <li class="demo-channel selected"><span>#</span> journal</li>
+                <li class="demo-channel"><span>#</span> coast</li>
+                <li class="demo-channel"><span>#</span> packing</li>
+              </ul>
+            </div>
+            <div class="demo-document">
+              <div class="demo-document-title"><span>#</span> journal</div>
+              <div class="demo-pages">
+                <div class="demo-note">
+                  <p class="demo-note-heading">Coast walk</p>
+                  <p>Take the cliff path before the tide comes in.</p>
+                  <ul class="demo-checklist">
+                    <li><span class="demo-check checked"></span> Pack the kit</li>
+                    <li><span class="demo-check"></span> Check the tide</li>
+                  </ul>
+                </div>
+                <div class="demo-note demo-live">
+                  <div class="demo-rendered">
+                    <p class="demo-label">Live preview</p>
+                    <p class="demo-note-heading">Coast walk</p>
+                    <ul class="demo-checklist">
+                      <li><span class="demo-check checked"></span> Pack the kit</li>
+                      <li><span class="demo-check"></span> Check the tide</li>
+                    </ul>
+                  </div>
+                  <div class="demo-markdown">
+                    <p class="demo-label">Markdown</p>
+                    <code><strong># Coast walk</strong><br /><br />- [x] Pack the kit<br />- [ ] Check the tide</code>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="demo-shade"></div>
+          <div class="demo-search">
+            <div class="demo-query">
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none"><circle cx="6.75" cy="6.75" r="4.1" stroke="currentColor" stroke-width="1.5" /><path d="m10 10 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+              <span>coast</span><kbd>esc</kbd>
+            </div>
+            <div class="demo-result selected"><span>#</span> coast</div>
+            <div class="demo-result"><span>#</span> journal</div>
+          </div>
+        </div>
+        <div class="walkthrough-steps">
+          <article class="walkthrough-step" data-step="channels">
+            <h2>Give every note<br /> a channel.</h2>
+            <p>Group related <strong>#channels</strong> into servers and keep your most-used notes pinned.</p>
+          </article>
+          <article class="walkthrough-step" data-step="markdown">
+            <h2>See your Markdown<br /> take shape.</h2>
+            <p>Write on the right and see the formatted note update on the left in Live View.</p>
+          </article>
+          <article class="walkthrough-step" data-step="search">
+            <h2>Find it with <kbd>⌘K</kbd></h2>
+            <p>Search your notes from anywhere in Fieldnote. Use the arrow keys to pick a result and Return to open it.</p>
+          </article>
+        </div>
+      </section>
+      <section class="features" aria-labelledby="features-title">
         <div class="container feature-layout">
           <h2 id="features-title">Your notes,<br /> within reach.</h2>
           <div class="feature-list">

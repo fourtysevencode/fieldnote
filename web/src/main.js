@@ -1,4 +1,5 @@
 import "./style.css";
+import "./walkthrough.css";
 
 const page = document.querySelector("#content");
 const onAccount = /^\/account\/?$/.test(window.location.pathname);
@@ -9,8 +10,37 @@ if (onAccount) {
   document.title = "Your account — Fieldnote";
   document.querySelector(".account-link").setAttribute("aria-current", "page");
   startAccount();
-} else if (window.location.hash === "#features") {
-  document.querySelector("#features").scrollIntoView();
+} else {
+  const walkthrough = document.querySelector("[data-walkthrough]");
+  if (window.location.hash === "#features") walkthrough.scrollIntoView();
+  startWalkthrough(walkthrough);
+}
+
+function startWalkthrough(walkthrough) {
+  const demo = walkthrough.querySelector(".demo-window");
+  const steps = [...walkthrough.querySelectorAll("[data-step]")];
+  const stacked = window.matchMedia("(max-width: 52rem)");
+  let frame = 0;
+
+  function update() {
+    frame = 0;
+    const viewport = window.innerHeight;
+    const bounds = demo.getBoundingClientRect();
+    const cue = stacked.matches
+      ? Math.min(bounds.bottom + 40, viewport * 0.8)
+      : Math.min(bounds.top + bounds.height / 2, viewport * 0.48);
+    const step = steps.findLast(item => item.getBoundingClientRect().top <= cue) ?? steps[0];
+    if (demo.dataset.scene !== step.dataset.step) demo.dataset.scene = step.dataset.step;
+  }
+
+  function queueUpdate() {
+    if (!frame) frame = requestAnimationFrame(update);
+  }
+
+  window.addEventListener("scroll", queueUpdate, { passive: true });
+  window.addEventListener("resize", queueUpdate);
+  window.addEventListener("pageshow", queueUpdate);
+  queueUpdate();
 }
 
 function startAccount() {
