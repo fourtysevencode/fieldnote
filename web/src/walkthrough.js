@@ -1,26 +1,18 @@
-const demoStages = [
-  {
-    action: "Read sample note",
-    tool: "Sample request",
-    result: "Waiting to read #journal",
-    detail: "Run the demo to see what the connection can do.",
-    status: "",
+const sampleChat = {
+  idle: { button: "Send sample message", reply: "", status: "" },
+  reading: { button: "Reading sample note…", reply: "Reading #journal…", status: "Reading the sample channel." },
+  ready: {
+    button: "Approve sample edit",
+    reply: "I found “Check the tide” in #journal. Ready to mark it done.",
+    status: "ChatGPT found the unchecked task. Approve the sample edit to mark it done.",
   },
-  {
-    action: "Approve sample edit",
-    tool: "fieldnote_read_channel",
-    result: "Read #journal · revision 1",
-    detail: "“Check the tide” is still open.",
-    status: "Read #journal. “Check the tide” is still open.",
+  writing: { button: "Updating sample note…", reply: "Updating #journal…", status: "Applying the approved edit." },
+  saved: {
+    button: "Replay demo",
+    reply: "Done. “Check the tide” is now checked off in #journal.",
+    status: "Fieldnote updated to revision 2. “Check the tide” is done.",
   },
-  {
-    action: "Replay demo",
-    tool: "fieldnote_update_channel",
-    result: "Updated #journal · revision 2",
-    detail: "“Check the tide” is marked done.",
-    status: "Sample saved. “Check the tide” is done.",
-  },
-];
+};
 
 export function startWalkthrough(walkthrough) {
   const demo = walkthrough.querySelector(".demo-window");
@@ -61,24 +53,36 @@ export function startWalkthrough(walkthrough) {
 
   const action = walkthrough.querySelector("[data-demo-action]");
   const status = walkthrough.querySelector("[data-demo-status]");
-  const toolName = demo.querySelector("[data-demo-tool-name]");
-  const toolResult = demo.querySelector("[data-demo-tool-result]");
-  const toolDetail = demo.querySelector("[data-demo-tool-detail]");
+  const chat = demo.querySelector(".demo-mcp");
+  const reply = chat.querySelector("[data-demo-reply]");
+  const revision = chat.querySelector("[data-demo-revision]");
   const tasks = demo.querySelectorAll("[data-demo-task]");
   const markdownCheck = demo.querySelector("[data-demo-markdown-check]");
-  let phase = 0;
+  let phase = "idle";
 
-  action.addEventListener("click", () => {
-    demo.dataset.scene = "mcp";
-    phase = (phase + 1) % demoStages.length;
-    const stage = demoStages[phase];
-    action.textContent = stage.action;
+  function showPhase(next) {
+    phase = next;
+    const stage = sampleChat[phase];
+    const busy = phase === "reading" || phase === "writing";
+    const completed = phase === "saved";
+    chat.dataset.chatState = phase;
+    action.textContent = stage.button;
+    action.setAttribute("aria-disabled", String(busy));
+    reply.textContent = stage.reply;
     status.textContent = stage.status;
-    toolName.textContent = stage.tool;
-    toolResult.textContent = stage.result;
-    toolDetail.textContent = stage.detail;
-    const completed = phase === 2;
+    revision.textContent = completed ? "Updated · Revision 2" : "Revision 1";
     for (const task of tasks) task.classList.toggle("checked", completed);
     markdownCheck.textContent = completed ? "x" : " ";
+  }
+
+  action.addEventListener("click", async () => {
+    if (phase === "reading" || phase === "writing") return;
+    demo.dataset.scene = "mcp";
+    const sending = phase !== "ready";
+    if (!reducedMotion.matches) {
+      showPhase(sending ? "reading" : "writing");
+      await new Promise(resolve => setTimeout(resolve, 420));
+    }
+    showPhase(sending ? "ready" : "saved");
   });
 }

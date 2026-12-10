@@ -39,6 +39,7 @@ main:focus { outline: none; }
 .skip-link:focus { transform: none; }
 .site-header { border-bottom: 1px solid var(--line); }
 .site-footer { border-top: 1px solid var(--line); }
+.landing-page .site-header, .landing-page .site-footer { border: 0; }
 .header-content, .footer-content {
   min-height: 4.75rem;
   display: flex;
@@ -165,8 +166,10 @@ nav { display: flex; align-items: center; gap: clamp(0.8rem, 3vw, 2.15rem); }
 
 @media (max-width: 24rem) {
   .header-content { gap: 0.5rem; }
-  .header-content .brand { font-size: 1.3rem; gap: 0.45rem; }
-  .header-content .brand img { width: 32px; height: 32px; }
+  .header-content .brand { font-size: 1.18rem; gap: 0.35rem; }
+  .header-content .brand img { width: 28px; height: 28px; }
+  .header-content nav { flex-wrap: wrap; justify-content: flex-end; gap: 0 0.45rem; }
+  .header-content .text-link { font-size: 0.75rem; }
   .account-link svg { display: none; }
 }
 

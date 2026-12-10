@@ -12,6 +12,7 @@ if (onAccount) {
   document.querySelector(".account-link").setAttribute("aria-current", "page");
   startAccount();
 } else {
+  document.body.classList.add("landing-page");
   const walkthrough = document.querySelector("[data-walkthrough]");
   const landingAnchor = ["#features", "#chatgpt-demo"].includes(window.location.hash);
   if (landingAnchor) document.getElementById(window.location.hash.slice(1)).scrollIntoView();
