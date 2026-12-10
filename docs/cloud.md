@@ -2,7 +2,9 @@
 
 Fieldnote keeps the full working library in `~/Documents/Fieldnote`. Signing in and enabling Cloud Sync uploads the local library, including Trash, and downloads the account’s existing library. The sync API sends revised fields and Markdown patches after the initial transfer. The Mac can keep editing offline while sync waits for a connection. Appearance, window state, and the Local MCP preference are stored on the Mac.
 
-The hosted MCP endpoint reads synced Markdown, which Fieldnote stores server-side. A ChatGPT connection can remain active with the Mac closed. Channel access is read-only by default. Users can explicitly let a client edit the Markdown of selected channels for up to an hour and revoke the connection in the web account dashboard. The existing Local MCP and temporary online sharing remain available from the Mac.
+Synced notes are stored by account in Cloudflare D1. The Mac keeps its working copy in `~/Documents/Fieldnote`. Cloudflare KV stores OAuth state and credentials for the hosted authorization service.
+
+A hosted MCP connection can remain active with the Mac closed. The approval screen defaults to read and write for all synced channels outside Trash. Users can choose read-only access, select specific channels, or shorten the write window. The web account dashboard can update or revoke each connection. Local MCP and temporary online sharing remain available from the Mac.
 
 For the pilot, keep the Google client in testing mode with a small cohort and monitor Worker, D1 and OAuth KV usage. Cloud sync supports Markdown bodies up to 768 KiB per channel. The account’s active change log retains up to 256 events. Permanent deletion removes the note’s earlier bodies from the active sync history. Cloudflare database recovery can retain earlier data for its Time Travel window.
 

@@ -5,8 +5,9 @@ import {
   ListToolsRequestSchema, ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { allChannels } from "./auth-store.ts";
 import type { Grant } from "./auth-store.ts";
-import { mcpScope, mcpWriteScope, noStore } from "./environment.ts";
+import { mcpScope, noStore } from "./environment.ts";
 import type { NoteStore } from "./store.ts";
 import { isID } from "./sync-model.ts";
 import type { SyncRecord } from "./sync-model.ts";
@@ -22,7 +23,7 @@ const list = z.strictObject({
   query: z.string().max(1024).optional(),
   server_id: z.union([z.literal(""), z.string().refine(isID)]).optional(),
   include_trashed: z.boolean().optional(),
-  offset: z.number().int().min(0).optional(),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - pageLimit).optional(),
   limit: z.number().int().min(1).max(pageLimit).optional(),
 });
 const search = list.required({ query: true });
@@ -51,7 +52,7 @@ const editTool = {
 };
 
 function toolDeclaration({ name, schema, description, write }: typeof readTools[number] | typeof editTool) {
-  const securitySchemes = [{ type: "oauth2", scopes: write ? [mcpScope, mcpWriteScope] : [mcpScope] }];
+  const securitySchemes = [{ type: "oauth2", scopes: [mcpScope] }];
   return {
     name, description, securitySchemes, _meta: { securitySchemes },
     annotations: { readOnlyHint: !write, destructiveHint: write, idempotentHint: !write, openWorldHint: false },
@@ -93,29 +94,29 @@ function sliceMarkdown(body: string, start: number, count: number) {
 }
 
 export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Server {
-  const canEdit = () => scopes.includes(mcpWriteScope) && (grant.writeExpiresAt ?? 0) > Date.now();
+  const canEdit = () => scopes.includes(mcpScope) && (grant.writeExpiresAt ?? 0) > Date.now();
+  const all = grant.channels.includes(allChannels);
   const allowedIDs = new Set(grant.channels.map((id) => id.toLowerCase()));
   const server = new Server({ name: "fieldnote", title: "Fieldnote", version: "1.0.0" }, {
     capabilities: { tools: {}, resources: {} },
-    instructions: "Fieldnote Online provides read-only access to the Markdown channels selected by the owner.",
+    instructions: "Fieldnote Online provides access to synced Markdown according to the connection’s current permissions.",
   });
 
   async function readShared(id: string) {
-    if (!isID(id) || !allowedIDs.has(id.toLowerCase())) return null;
+    if (!isID(id) || (!all && !allowedIDs.has(id.toLowerCase()))) return null;
     const record = await store.get("channel", id);
     return record?.value && !record.value.trashed ? record : null;
   }
 
   async function sharedChannels(input: z.infer<typeof list>) {
     const folderID = input.server_id === undefined ? undefined : input.server_id.toLowerCase() || null;
-    const rows = await store.list("channel", pageLimit, "", {
-      channelIds: [...allowedIDs], nonTrash: true, summaryOnly: true, folderID,
-      query: input.query?.replace(/(^|\s)#/g, "$1"),
-    });
     const offset = input.offset ?? 0;
     const limit = input.limit ?? 30;
-    const next = offset + limit;
-    return { channels: rows.slice(offset, next).map(channelSummary), next_offset: next < rows.length ? next : null };
+    const rows = await store.list("channel", limit + 1, "", {
+      channelIds: all ? undefined : [...allowedIDs], nonTrash: true, summaryOnly: true, folderID, offset,
+      query: input.query?.replace(/(^|\s)#/g, "$1"),
+    });
+    return { channels: rows.slice(0, limit).map(channelSummary), next_offset: rows.length > limit ? offset + limit : null };
   }
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({

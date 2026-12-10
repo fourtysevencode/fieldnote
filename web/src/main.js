@@ -34,7 +34,7 @@ function startAccount() {
     if (!response.ok) throw new Error("Account request failed");
   }
 
-  function connectionRow(grant) {
+  function connectionRow(grant, channels) {
     const row = document.createElement("li");
     const details = document.createElement("div");
     const name = document.createElement("strong");
@@ -42,7 +42,7 @@ function startAccount() {
     const button = document.createElement("button");
     name.textContent = grant.clientName || "Connected app";
     const count = grant.channels?.length ?? 0;
-    const scope = `${count} ${count === 1 ? "channel" : "channels"}`;
+    const scope = grant.channels?.includes("*") ? "All channels" : `${count} ${count === 1 ? "channel" : "channels"}`;
     const writeExpiry = new Date(grant.writeExpiresAt);
     const level = grant.mode === "edit" && Number.isFinite(writeExpiry.getTime())
       ? `${scope} · Edit until ${writeExpiry.toLocaleString()}`
@@ -67,9 +67,79 @@ function startAccount() {
         button.disabled = false;
       }
     });
-    details.append(name, summary);
+    details.append(name, summary, accessEditor(grant, channels, name.textContent));
     row.append(details, button);
     return row;
+  }
+
+  function accessEditor(grant, channels, name) {
+    const details = document.createElement("details");
+    const toggle = document.createElement("summary");
+    toggle.textContent = "Change access";
+    toggle.setAttribute("aria-label", `Change access for ${name}`);
+    const form = document.createElement("form");
+    form.className = "grant-editor";
+    function select(label, options) {
+      const wrapper = document.createElement("label");
+      wrapper.textContent = label;
+      const field = document.createElement("select");
+      for (const [value, text] of options) field.add(new Option(text, value));
+      wrapper.append(field);
+      form.append(wrapper);
+      return field;
+    }
+
+    const access = select("Access", [["write", "Read and write"], ["read", "Read only"]]);
+    access.value = grant.mode === "edit" ? "write" : "read";
+    const duration = select("Write access expires", [
+      ["connection", "When this connection ends"], ["day", "After 24 hours"], ["hour", "After one hour"],
+    ]);
+    const scope = select("Channels", [["all", "All channels, including future channels"], ["selected", "Specific channels"]]);
+    scope.value = grant.channels.includes("*") ? "all" : "selected";
+    const selection = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Specific channels";
+    selection.append(legend);
+    for (const channel of channels) {
+      const label = document.createElement("label");
+      const choice = document.createElement("input");
+      choice.type = "checkbox";
+      choice.value = channel.id;
+      choice.checked = grant.channels.includes(channel.id);
+      label.append(choice, document.createTextNode(channel.title || "Untitled"));
+      selection.append(label);
+    }
+    form.append(selection);
+    function visibleFields() {
+      duration.parentElement.hidden = access.value === "read";
+      selection.hidden = scope.value === "all";
+    }
+    access.addEventListener("change", visibleFields);
+    scope.addEventListener("change", visibleFields);
+    visibleFields();
+
+    const save = document.createElement("button");
+    save.className = "button secondary";
+    save.textContent = "Save access";
+    form.append(save);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const selected = scope.value === "all" ? [] : [...selection.querySelectorAll("input:checked")].map(choice => choice.value);
+      if (scope.value === "selected" && (!selected.length || selected.length > 100)) {
+        message("Choose between 1 and 100 channels, or select all channels.");
+        return;
+      }
+      save.disabled = true;
+      try {
+        await mutate("access", { id: grant.id, mode: access.value, scope: scope.value, duration: duration.value, channels: selected });
+        await load(`Access updated for ${name}.`);
+      } catch {
+        message("Could not update this connection. Try again.");
+        save.disabled = false;
+      }
+    });
+    details.append(toggle, form);
+    return details;
   }
 
   async function load(success) {
@@ -83,12 +153,12 @@ function startAccount() {
         return;
       }
       if (!response.ok) throw new Error("Account unavailable");
-      const { account, grants } = await response.json();
+      const { account, grants, channels = [] } = await response.json();
       document.querySelector("#account-name").textContent = account.name || account.email || "Fieldnote account";
       const email = document.querySelector("#account-email");
       email.textContent = account.name ? account.email || "" : "";
       email.hidden = !email.textContent;
-      connectionList.replaceChildren(...grants.map(connectionRow));
+      connectionList.replaceChildren(...grants.map(grant => connectionRow(grant, channels)));
       document.querySelector("#no-connections").hidden = grants.length > 0;
       const url = response.headers.get("X-Fieldnote-MCP-URL");
       endpoint.hidden = !url;

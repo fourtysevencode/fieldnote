@@ -1,9 +1,12 @@
-import { AuthStore } from "./auth-store.ts";
+import { allChannels, AuthStore } from "./auth-store.ts";
 import { cookie, readCookie, redirect } from "./browser.ts";
-import { noStore, publicOrigin, unauthenticated } from "./environment.ts";
+import { noStore, publicOrigin, unauthenticated, writeDuration } from "./environment.ts";
 import type { Env } from "./environment.ts";
 import { exchangeGoogleCode, googleAuthorizationURL, startGoogleFlow } from "./google-auth.ts";
 import type { GoogleFlow } from "./google-auth.ts";
+
+import { NoteStore } from "./store.ts";
+import { isID } from "./sync-model.ts";
 
 const loginCookie = "__Host-fieldnote_login";
 const sessionCookie = "__Host-fieldnote_session";
@@ -56,10 +59,18 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
     const grants = (await store.grants(account.id)).map(grant => ({
       ...grant, mode: grant.writeExpiresAt && grant.writeExpiresAt > now ? "edit" : "read",
     }));
-    return Response.json({ account, grants }, { headers: noStore });
+    const notes = new NoteStore(env.DB, account.id);
+    const channels = [];
+    for (let after = "";;) {
+      const batch = await notes.labels(100, after);
+      channels.push(...batch);
+      if (batch.length < 100) break;
+      after = batch[batch.length - 1].id;
+    }
+    return Response.json({ account, grants, channels }, { headers: noStore });
   }
 
-  if (request.method === "POST" && ["/account/logout", "/account/revoke"].includes(url.pathname)) {
+  if (request.method === "POST" && ["/account/logout", "/account/revoke", "/account/access"].includes(url.pathname)) {
     if (request.headers.get("Origin") !== frontend) return new Response(null, { status: 403, headers: noStore });
     const account = session && await store.session(session);
     if (!account) return unauthenticated();
@@ -71,15 +82,35 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
     }
     const type = request.headers.get("Content-Type")?.split(";")[0].trim();
     if (type !== "application/json") return new Response(null, { status: 415, headers: noStore });
-    let id;
+    let payload: { id?: unknown; mode?: unknown; scope?: unknown; channels?: unknown; duration?: unknown };
     try {
-      const payload = await request.json<{ id?: unknown }>();
-      id = payload?.id;
+      payload = await request.json();
     } catch {
       return new Response(null, { status: 400, headers: noStore });
     }
+    const id = payload?.id;
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) {
       return new Response(null, { status: 400, headers: noStore });
+    }
+    if (url.pathname === "/account/access") {
+      const { mode, scope, channels, duration } = payload;
+      const seconds = writeDuration(duration);
+      if ((mode !== "read" && mode !== "write") || (scope !== "all" && scope !== "selected") ||
+          (mode === "write" && seconds === undefined) || !Array.isArray(channels) || channels.length > 100) {
+        return new Response(null, { status: 400, headers: noStore });
+      }
+      const notes = new NoteStore(env.DB, account.id);
+      const selected = [...new Set(channels)];
+      if (scope === "selected") {
+        if (!selected.length || selected.some(id => typeof id !== "string" || !isID(id))) {
+          return new Response(null, { status: 400, headers: noStore });
+        }
+        const allowed = await notes.list("channel", 100, "", { channelIds: selected, nonTrash: true, summaryOnly: true });
+        if (allowed.length !== selected.length) return new Response(null, { status: 400, headers: noStore });
+      }
+      const deadline = mode === "write" ? Date.now() + seconds! * 1000 : null;
+      const changed = await store.changeGrant(account.id, id, scope === "all" ? [allChannels] : selected, deadline);
+      return new Response(null, { status: changed ? 204 : 404, headers: noStore });
     }
     await store.revokeGrant(account.id, id);
     return new Response(null, { status: 204, headers: noStore });

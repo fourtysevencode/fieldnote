@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct CloudAccountSettings: View {
@@ -6,6 +7,7 @@ struct CloudAccountSettings: View {
     @State private var origin = ""
     @State private var clientID = ""
     @State private var confirmingSync = false
+    @State private var copied = false
 
     private var sync: CloudSync { workspace.cloudSync }
 
@@ -41,6 +43,23 @@ struct CloudAccountSettings: View {
                     Task { await sync.signIn(origin: origin, clientID: clientID, library: workspace.library) }
                 }
                 .disabled(sync.busy || origin.isEmpty || clientID.isEmpty)
+            }
+            if let configuration = sync.linkedConfiguration {
+                Divider()
+                Text("Hosted MCP (OAuth)").fontWeight(.semibold)
+                Text("Add this URL as an OAuth MCP server in ChatGPT or another compatible client. Approve the connection in that client.")
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Copy MCP URL") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(configuration.endpoint("mcp").absoluteString, forType: .string)
+                        copied = true
+                    }
+                    Link("Open ChatGPT", destination: URL(string: "https://chatgpt.com")!)
+                    Link("Manage connections", destination: URL(string: "https://fieldnote.ronakbuilds.tech/account")!)
+                }
+                if copied { Text("MCP URL copied.").foregroundStyle(palette.muted) }
             }
             if sync.busy {
                 ProgressView().controlSize(.small).accessibilityLabel("Working")

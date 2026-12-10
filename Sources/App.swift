@@ -962,6 +962,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             }
         }
         mcp.addItem(.separator())
+        command("Hosted MCP (OAuth)…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.cloudAccount) }
         command("Online MCP…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.online) }
         command("Stop Online MCP", "", in: mcp, enabled: {
             ws.onlineMCP.starting || ws.onlineMCP.connection != nil

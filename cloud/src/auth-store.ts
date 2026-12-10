@@ -4,6 +4,8 @@ export interface Account {
   name: string | null;
 }
 
+export const allChannels = "*";
+
 export interface Grant {
   id: string;
   clientName: string;
@@ -118,6 +120,17 @@ export class AuthStore {
       WHERE account_id = ? AND id = ? AND expires_at > ?
     `).bind(accountId, id, Date.now()).first<GrantRow>();
     return row ? grantFromRow(row) : null;
+  }
+
+  async changeGrant(accountId: string, id: string, channels: string[], writeExpiresAt: number | null): Promise<boolean> {
+    const now = Date.now();
+    const updated = await this.db.prepare(`
+      UPDATE auth_mcp_grants SET channel_ids = ?1,
+        write_expires_at = min(?2, expires_at)
+      WHERE account_id = ?3 AND id = ?4 AND expires_at > ?5
+      RETURNING id
+    `).bind(JSON.stringify(channels), writeExpiresAt, accountId, id, now).first<string>("id");
+    return updated !== null;
   }
 
   async revokeGrant(accountId: string, id: string): Promise<void> {

@@ -21,7 +21,11 @@ export const nativeRedirect = "fieldnote:/oauth/callback";
 export const syncScope = "sync";
 export const mcpScope = "mcp:read";
 export const mcpWriteScope = "mcp:write";
-export const writeGrantDuration = 60 * 60;
 export const grantDuration = 30 * 24 * 60 * 60;
+const writeDurations = { hour: 3600, day: 86400, connection: grantDuration };
+export function writeDuration(value: unknown): number | undefined {
+  return typeof value === "string" && Object.hasOwn(writeDurations, value)
+    ? writeDurations[value as keyof typeof writeDurations] : undefined;
+}
 export const unauthenticated = () => new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
 export const noStore = { "Cache-Control": "no-store" };

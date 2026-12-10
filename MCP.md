@@ -4,7 +4,9 @@ Use the **MCP** menu in Fieldnote’s menu bar to open setup, toggle Local MCP, 
 
 ## Hosted ChatGPT access
 
-Sync the channels you want to share, then use the MCP URL shown on your Fieldnote account page. Add it as an OAuth app in ChatGPT’s Developer Mode and approve the channels you want to share. Manage or disconnect the connection from your account. See the [Fieldnote Cloud guide](docs/cloud.md) to deploy and test this setup.
+Open **MCP → Hosted MCP (OAuth)…** on the Mac. Sign in and enable Cloud Sync, then use **Copy MCP URL**. In ChatGPT or another client that supports remote Streamable HTTP with OAuth, add Fieldnote as a custom MCP server and approve the connection.
+
+The approval form defaults to read and write for all synced channels outside Trash, including future channels. Choose read-only access, an earlier write expiry, or specific channels if you want to limit the grant. Write access edits the Markdown of existing channels. In the [web account dashboard](https://fieldnote.ronakbuilds.tech/account), choose **Change access** beside a connected app to change its permissions, or **Disconnect** to revoke them. The Mac app can be closed while a client uses hosted MCP.
 
 ## Online MCP
 

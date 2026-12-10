@@ -74,3 +74,9 @@ h1 em { color: var(--mint); font-weight: 400; }
   .endpoint { align-items: flex-start; flex-direction: column; }
   .panel { padding: 1.05rem; }
 }
+
+.grant-editor { display: grid; gap: .6rem; margin-top: .65rem; }
+.grant-editor label { display: block; }
+.grant-editor select { display: block; max-width: 100%; margin-top: .2rem; font: inherit; }
+.grant-editor fieldset { max-height: 14rem; overflow: auto; }
+.grant-editor [hidden] { display: none; }

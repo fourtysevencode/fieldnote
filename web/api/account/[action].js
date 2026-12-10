@@ -3,6 +3,7 @@ const methods = {
   callback: "GET",
   session: "GET",
   revoke: "POST",
+  access: "POST",
   logout: "POST",
 };
 
@@ -29,7 +30,7 @@ async function readBody(request) {
   for await (const chunk of request) {
     const bytes = Buffer.from(chunk);
     size += bytes.length;
-    if (size > 2048) return null;
+    if (size > 8192) return null;
     chunks.push(bytes);
   }
   return Buffer.concat(chunks);
@@ -39,7 +40,7 @@ export default async function accountProxy(request, response) {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Referrer-Policy", "no-referrer");
   const url = new URL(request.url, "https://fieldnote.invalid");
-  const action = /^\/api\/account\/(login|callback|session|revoke|logout)$/.exec(url.pathname)?.[1];
+  const action = /^\/api\/account\/(login|callback|session|revoke|access|logout)$/.exec(url.pathname)?.[1];
   if (!action) return failure(response, 404, "Unknown account route");
   if (request.method !== methods[action]) {
     response.setHeader("Allow", methods[action]);
@@ -70,7 +71,7 @@ export default async function accountProxy(request, response) {
       } else {
         body = await readBody(request);
       }
-      if (body === null || (body !== undefined && Buffer.byteLength(body) > 2048)) {
+      if (body === null || (body !== undefined && Buffer.byteLength(body) > 8192)) {
         return failure(response, 413, "Account request is too large");
       }
     }

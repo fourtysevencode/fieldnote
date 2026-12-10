@@ -193,6 +193,30 @@ test("hosted MCP reads only live selected notes and stops after account revocati
   }
   const session = await store.createSession(account.id, 600);
   const revokeHeaders = { "Content-Type": "application/json", Cookie: `__Host-fieldnote_session=${session}` };
+  const updateAccess = (cookie: string, originHeader: string, changes: object) => call("/account/access", {
+    method: "POST",
+    headers: { ...revokeHeaders, Cookie: `__Host-fieldnote_session=${cookie}`, Origin: originHeader },
+    body: JSON.stringify({ id: grantId, ...changes }),
+  });
+  const allWrite = { scope: "all", mode: "write", channels: [], duration: "day" };
+  assert.equal((await updateAccess(session, "https://evil.example", allWrite)).status, 403);
+  assert.equal((await updateAccess(await store.createSession(other.id, 600), frontend, allWrite)).status, 404);
+  assert.equal((await updateAccess(session, frontend, { ...allWrite, scope: "selected", channels: [unrelated] })).status, 400);
+  assert.equal((await updateAccess(session, frontend, allWrite)).status, 204);
+  assert.match(await (await mcp(access_token, "tools/list")).text(), /fieldnote_update_channel/);
+  const newlySynced = await createNote(account.id, "Future channel", "Original");
+  const edit = await mcp(access_token, "tools/call", {
+    name: "fieldnote_update_channel", arguments: { channel_id: newlySynced, expected_revision: "1", markdown: "Edited" },
+  });
+  assert.match(await edit.text(), /"revision":"2"/);
+  assert.equal((await new NoteStore(env.DB, account.id).get("channel", newlySynced))?.value?.body, "Edited");
+  assert.equal((await updateAccess(session, frontend, { scope: "selected", mode: "read", channels: [shared] })).status, 204);
+  assert.doesNotMatch(await (await mcp(access_token, "tools/list")).text(), /fieldnote_update_channel/);
+  const narrowed = await mcp(access_token, "tools/call", {
+    name: "fieldnote_read_channel", arguments: { channel_id: newlySynced },
+  });
+  assert.match(await narrowed.text(), /Channel is unavailable/);
+
   const incorrectOrigin = await call("/account/revoke", {
     method: "POST", headers: { ...revokeHeaders, Origin: "https://evil.example" }, body: JSON.stringify({ id: grantId }),
   });
@@ -204,7 +228,7 @@ test("hosted MCP reads only live selected notes and stops after account revocati
   assert.equal((await mcp(access_token, "tools/list")).status, 401);
 });
 
-test("explicit selected-channel edit consent adds a short-lived scope to a read discovery flow", async () => {
+test("selected-channel edit consent allows Markdown changes and respects write expiry", async () => {
   const account = await store.upsertAccount("mcp-edit-account", null, "Owner");
   assert.ok(account);
   const shared = await createNote(account.id, "Shared edit", "Read 📓 before");
@@ -228,7 +252,7 @@ test("explicit selected-channel edit consent adds a short-lived scope to a read 
   const { state } = await prepare.json<{ state: string }>();
   const consent = await call("/authorize/share", {
     method: "POST", headers: { Origin: origin, Cookie: `__Host-fieldnote_share=${state}` },
-    body: new URLSearchParams({ state, channel: shared, decision: "allow", allow_edits: "yes" }),
+    body: new URLSearchParams({ state, channel: shared, decision: "allow", channel_scope: "selected", access: "write", write_duration: "hour" }),
   });
   assert.equal(consent.status, 303, await consent.clone().text());
   const code = new URL(consent.headers.get("Location")!).searchParams.get("code");

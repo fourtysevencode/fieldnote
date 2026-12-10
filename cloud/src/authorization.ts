@@ -1,9 +1,9 @@
 import { AuthorizationError, authorizationErrorRedirect } from "@cloudflare/workers-oauth-provider";
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { AuthStore } from "./auth-store.ts";
+import { allChannels, AuthStore } from "./auth-store.ts";
 import type { Account, Grant } from "./auth-store.ts";
 import { cookie, escapeHTML as html, readCookie, redirect } from "./browser.ts";
-import { grantDuration, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope, writeGrantDuration } from "./environment.ts";
+import { grantDuration, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope, writeDuration } from "./environment.ts";
 import type { Env } from "./environment.ts";
 import { exchangeGoogleCode, googleAuthorizationURL, startGoogleFlow } from "./google-auth.ts";
 import type { GoogleFlow } from "./google-auth.ts";
@@ -75,9 +75,6 @@ async function showApproval(
 ): Promise<Response> {
   const client = await oauth.describeConsent(input.request);
   const options = await new NoteStore(env.DB, input.account.id).labels(consentLimit);
-  if (options.length === 0) {
-    return page("No synced channels", "<p>Sync at least one channel from Fieldnote, then reconnect the app to select it.</p>", headers);
-  }
   const state = await store.startFlow(approvalPurpose, { ...input, ids: options.map(option => option.id) });
   headers.append("Set-Cookie", cookie(approvalCookie, state, 600));
   const clientName = html(client.clientName);
@@ -88,15 +85,27 @@ async function showApproval(
   const cap = options.length === consentLimit ? "<p>Showing up to 100 synced channels.</p>" : "";
   return page("Share channels", `
     <p>Signed in as ${label}.</p>
-    <p>${clientName}${domain} can read only the channels you select for up to 30 days, including while your Mac is closed.
+    <p>${clientName}${domain} can access synced Markdown for up to 30 days, including while your Mac is closed.
     You can revoke access from your Fieldnote account. The callback is ${html(client.redirectHost)}.</p>
     ${message ? `<p role="alert">${html(message)}</p>` : ""}
     <form method="post" action="/authorize/share">
       <input type="hidden" name="state" value="${state}">
-      <fieldset><legend>Channels to share</legend>${controls}</fieldset>
-      ${cap}
-      <label><input type="checkbox" name="allow_edits" value="yes"> Let this client edit the Markdown in these channels for one hour.</label>
-      <button name="decision" value="allow">Share selected channels</button>
+      <label>Access <select name="access">
+        <option value="write">Read and write</option><option value="read">Read only</option>
+      </select></label>
+      <label>Write access expires <select name="write_duration">
+        <option value="connection">When this connection ends</option>
+        <option value="day">After 24 hours</option><option value="hour">After one hour</option>
+      </select></label>
+      <label>Channels <select name="channel_scope">
+        <option value="all">All channels, including future channels</option><option value="selected">Specific channels</option>
+      </select></label>
+      <details><summary>Choose specific channels</summary>
+        <fieldset><legend>Channels to share when Specific channels is selected</legend>
+          ${controls || "<p>Sync a channel from the Mac to select it here.</p>"}
+        </fieldset>${cap}
+      </details>
+      <button name="decision" value="allow">Grant access</button>
       <button name="decision" value="deny">Cancel</button>
     </form>`, headers, 200, [redirectDestination(input.request)]);
 }
@@ -171,20 +180,28 @@ export async function authorize(request: Request, env: Env, oauth: OAuthHelpers,
       if (form.get("decision") !== "allow") {
         return redirect(authorizationErrorRedirect(approval.request, "access_denied"), headers);
       }
-      const ids = [...new Set(form.getAll("channel"))].filter((id): id is string => typeof id === "string");
-      if (ids.length === 0 || ids.some(id => !approval.ids.includes(id))) {
+      const mode = form.get("channel_scope");
+      const access = form.get("access");
+      const duration = writeDuration(form.get("write_duration"));
+      if ((mode !== "all" && mode !== "selected") || (access !== "write" && access !== "read") || (access === "write" && duration === undefined)) {
+        return showApproval(env, store, oauth, approval, headers, "Choose a channel scope and access level.");
+      }
+      const selected = [...new Set(form.getAll("channel"))];
+      if (mode === "selected" && (selected.length === 0 ||
+          selected.some(id => typeof id !== "string" || !approval.ids.includes(id)))) {
         return showApproval(env, store, oauth, approval, headers, "Select at least one available channel.");
       }
       const scopes = await allowedScopes(approval.request, env, store);
       if (!scopes?.includes(mcpScope)) return redirect(authorizationErrorRedirect(approval.request, "invalid_scope"), headers);
       const client = await oauth.describeConsent(approval.request);
       const now = Date.now();
-      const allowEdits = form.get("allow_edits") === "yes";
+      const allowEdits = access === "write";
       if (allowEdits) scopes.push(mcpWriteScope);
       const grant: Grant = {
-        id: crypto.randomUUID(), clientName: client.clientName, channels: ids,
+        id: crypto.randomUUID(), clientName: client.clientName,
+        channels: mode === "all" ? [allChannels] : selected as string[],
         expiresAt: now + grantDuration * 1000,
-        writeExpiresAt: allowEdits ? now + writeGrantDuration * 1000 : null,
+        writeExpiresAt: allowEdits ? now + duration! * 1000 : null,
       };
       await store.createGrant(approval.account.id, grant);
       try {

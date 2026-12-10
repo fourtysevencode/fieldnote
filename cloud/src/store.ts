@@ -34,6 +34,7 @@ interface ListOptions {
   folderID?: string | null;
   query?: string;
   summaryOnly?: boolean;
+  offset?: number;
 }
 
 const pageSize = 10;
@@ -72,7 +73,7 @@ function activeWriteGrant(parameter: "?5" | "?6" | "?8"): string {
     WHERE grant.account_id = ?1 AND grant.id = ${parameter}
       AND grant.expires_at > unixepoch('subsec') * 1000
       AND grant.write_expires_at > unixepoch('subsec') * 1000
-      AND lower(allowed.value) = ?4
+      AND (allowed.value = '*' OR lower(allowed.value) = ?4)
   ) AND EXISTS (
     SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = ?3 AND id = ?4
       AND json_extract(payload, '$.trashed') = 0
@@ -118,11 +119,12 @@ export class NoteStore {
               WHERE instr(lower(tag.value), lower(term.value)) > 0
             )
         )
-      ORDER BY id LIMIT ?7
+      ORDER BY id LIMIT ?7 OFFSET ?11
     `).bind(this.accountId, kind, afterId.toLowerCase(), options.nonTrash ? 1 : 0,
       channelIds ? JSON.stringify(channelIds) : null, JSON.stringify(terms),
-      Math.max(1, Math.min(100, limit)), options.summaryOnly ? 1 : 0,
-      options.folderID === undefined ? 0 : 1, options.folderID?.toLowerCase() ?? null).all<RecordRow>();
+      Math.max(1, Math.min(101, limit)), options.summaryOnly ? 1 : 0,
+      options.folderID === undefined ? 0 : 1, options.folderID?.toLowerCase() ?? null,
+      options.offset ?? 0).all<RecordRow>();
     return results.map((row) => record(row));
   }
 
