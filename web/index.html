@@ -36,13 +36,13 @@
     </footer>
     <template id="landing">
       <div class="container walkthrough" data-walkthrough>
-        <div class="demo-window" data-scene="overview" aria-hidden="true">
-          <div class="demo-toolbar">
+        <div class="demo-window" data-scene="overview">
+          <div class="demo-toolbar" aria-hidden="true">
             <span class="demo-brand"><img src="/fieldnote-icon.png" width="28" height="28" alt="" />Fieldnote</span>
             <span class="demo-shortcut">Quick Search <kbd>⌘K</kbd></span>
             <span class="demo-progress"></span>
           </div>
-          <div class="demo-workspace">
+          <div class="demo-workspace" aria-hidden="true">
             <div class="demo-sidebar">
               <strong>Field notes</strong><span class="demo-pinned">Pinned channels</span>
               <ul>
@@ -57,30 +57,24 @@
                 <div class="demo-note">
                   <p class="demo-note-heading">Coast walk</p>
                   <p>Take the cliff path before the tide comes in.</p>
-                  <ul class="demo-checklist">
-                    <li><span class="demo-check checked"></span> Pack the kit</li>
-                    <li><span class="demo-check" data-demo-task></span> Check the tide</li>
-                  </ul>
+                  <ul class="demo-checklist" data-demo-checklist></ul>
                 </div>
                 <div class="demo-note demo-live">
                   <div class="demo-rendered">
                     <p class="demo-label">Live preview</p>
                     <p class="demo-note-heading">Coast walk</p>
-                    <ul class="demo-checklist">
-                      <li><span class="demo-check checked"></span> Pack the kit</li>
-                      <li><span class="demo-check" data-demo-task></span> Check the tide</li>
-                    </ul>
+                    <ul class="demo-checklist" data-demo-checklist></ul>
                   </div>
                   <div class="demo-markdown">
                     <p class="demo-label">Markdown</p>
-                    <code><strong># Coast walk</strong><br /><br />- [x] Pack the kit<br />- [<span data-demo-markdown-check> </span>] Check the tide</code>
+                    <code data-demo-markdown></code>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-          <div class="demo-shade"></div>
-          <div class="demo-search demo-overlay">
+          <div class="demo-shade" aria-hidden="true"></div>
+          <div class="demo-search demo-overlay" aria-hidden="true">
             <div class="demo-query">
               <svg width="17" height="17" viewBox="0 0 16 16" fill="none"><circle cx="6.75" cy="6.75" r="4.1" stroke="currentColor" stroke-width="1.5" /><path d="m10 10 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
               <span>coast</span><kbd>esc</kbd>
@@ -88,7 +82,7 @@
             <div class="demo-result selected"><span>#</span> coast</div>
             <div class="demo-result"><span>#</span> journal</div>
           </div>
-          <div class="demo-sync demo-overlay">
+          <div class="demo-sync demo-overlay" aria-hidden="true">
             <div class="demo-overlay-header">Cloud Sync</div>
             <div class="demo-sync-row">
               <span class="demo-sync-icon">
@@ -103,23 +97,32 @@
               <div><strong>In the cloud</strong><p>Syncs when you reconnect</p></div>
             </div>
           </div>
-          <div class="demo-mcp" data-chat-state="idle">
+          <div class="demo-mcp" aria-label="ChatGPT and Fieldnote sample" inert>
             <div class="demo-chat">
-              <p class="demo-mcp-title">ChatGPT</p>
-              <p class="demo-chat-prompt">Mark “Check the tide” done in #journal.</p>
-              <div class="demo-chat-reply">
-                <span>Fieldnote MCP</span>
-                <p data-demo-reply></p>
+              <p class="demo-mcp-title">ChatGPT <span class="demo-sample-label">Sample chat</span></p>
+              <div class="demo-chat-thread" data-demo-thread>
+                <p class="demo-chat-prompt" data-demo-prompt hidden></p>
+                <div class="demo-chat-reply" data-demo-answer hidden>
+                  <p class="demo-sample-label">Fieldnote MCP</p>
+                  <p data-demo-reply></p>
+                </div>
               </div>
+              <form class="demo-composer" data-demo-composer>
+                <textarea rows="2" maxlength="120" aria-label="Sample message" placeholder="Ask about this checklist">Check the tide</textarea>
+                <div class="demo-composer-tools">
+                  <span class="demo-composer-context">#journal</span>
+                  <button class="demo-send" type="submit" aria-label="Send sample message">
+                    <svg data-send-icon width="17" height="17" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3m0 0L4 7m4-4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span data-approve-label hidden>Approve</span>
+                  </button>
+                </div>
+              </form>
             </div>
             <div class="demo-mcp-note">
               <p class="demo-mcp-title">Fieldnote</p>
               <p class="demo-mcp-channel">#journal</p>
               <p class="demo-note-heading">Coast walk</p>
-              <ul class="demo-checklist">
-                <li><span class="demo-check checked"></span> Pack the kit</li>
-                <li><span class="demo-check" data-demo-task></span> Check the tide</li>
-              </ul>
+              <ul class="demo-checklist" data-demo-checklist></ul>
               <p class="demo-mcp-revision" data-demo-revision>Revision 1</p>
             </div>
           </div>
@@ -154,9 +157,11 @@
           </section>
           <section class="walkthrough-step walkthrough-mcp" id="chatgpt-demo" data-step="mcp" aria-labelledby="mcp-demo-title">
             <h2 id="mcp-demo-title">Bring your notes into ChatGPT.</h2>
-            <p>Watch ChatGPT read a sample channel, then approve an edit and see the note update in Fieldnote.</p>
-            <div class="mcp-demo-actions">
-              <button class="button secondary" type="button" data-demo-action>Send sample message</button>
+            <p>Send a sample message, then approve the edit to see Fieldnote update the checklist.</p>
+            <div class="mcp-demo-actions" aria-label="Sample messages">
+              <button class="button secondary" type="button" data-demo-example="Check the tide">Check an item</button>
+              <button class="button secondary" type="button" data-demo-example="Add Pack a rain jacket">Add an item</button>
+              <button class="text-link demo-reset" type="button" data-demo-reset>Reset demo</button>
             </div>
             <p class="mcp-demo-status" data-demo-status role="status"></p>
           </section>
