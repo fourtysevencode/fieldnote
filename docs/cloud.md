@@ -12,6 +12,8 @@ The Vercel production origin is `https://fieldnote.ronakbuilds.tech`. Use it as 
 
 The production Worker is `https://fieldnote-cloud.rxx4u.workers.dev`. Its deployment bindings are in `cloud/wrangler.production.jsonc`. For production Wrangler commands below, pass `--config wrangler.production.jsonc` from `cloud/`. The default config remains available for local development.
 
+The public macOS OAuth client ID for this Worker is `XPXKQkJoxeCwLzC8`. Use it with the Worker origin in **Settings → Account and Sync…** or pass it to the release build as `FIELDNOTE_OAUTH_CLIENT_ID`.
+
 1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build and account functions are configured in [web/vercel.json](../web/vercel.json). After deploying the Worker, set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
 2. Install the Worker dependencies, then create the production D1 database and KV namespace.
 
