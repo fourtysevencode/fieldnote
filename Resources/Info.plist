@@ -15,9 +15,11 @@
     <key>CFBundleIconFile</key><string>Fieldnote.icns</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.7.0</string>
-    <key>CFBundleVersion</key><string>15</string>
+    <key>CFBundleShortVersionString</key><string>1.7.1</string>
+    <key>CFBundleVersion</key><string>16</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Fieldnote reads events you can link in notes and syncs reminders to calendars you choose.</string>
+    <key>NSCalendarsUsageDescription</key><string>Fieldnote reads events you can link in notes and syncs reminders to calendars you choose.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>Fieldnote stores your notes and settings in Documents/Fieldnote.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>

@@ -122,6 +122,7 @@ struct NoteDetail: View {
                 Button("Edit Tags…") { workspace.sheet = .tags }
                 Button("Move Channel…") { workspace.sheet = .move }
                 Button("Duplicate Channel") { workspace.duplicate() }
+                Button("Link Calendar Event…") { workspace.showCalendarPicker() }
                 Button("Attach Media…") { workspace.attachMediaPanel() }
                 Divider()
                 Button("Copy Channel Link") { workspace.copyChannelLink(note) }

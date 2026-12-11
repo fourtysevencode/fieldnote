@@ -7,7 +7,7 @@ struct WorkspaceDialog: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var text = ""
     @ViewState private var destination = ""
-    @State private var journalDate = Date.now
+    @ViewState private var journalDate = Date.now
     @ViewState private var serverIcon = "folder.fill"
     @FocusState private var editing: Bool
 
@@ -47,7 +47,10 @@ struct WorkspaceDialog: View {
                 }
             case .tags: input("Tags", hint: "Separate tags with commas. Search for them with #.")
             case .reminders:
-                ReminderControls(libraryRoot: workspace.library.root, palette: palette, book: workspace.reminderBook)
+                ReminderControls(libraryRoot: workspace.library.root, palette: palette, book: workspace.reminderBook,
+                                 calendars: workspace.calendars)
+            case .calendarEvent:
+                CalendarEventPicker(workspace: workspace, palette: palette, reference: workspace.calendarReference)
             case .journal: DatePicker("Entry date", selection: $journalDate, displayedComponents: .date)
             case .move:
                 Picker("Destination", selection: $destination) {
@@ -61,8 +64,8 @@ struct WorkspaceDialog: View {
                 Spacer()
                 if mcpPanel != nil {
                     Button("Back to Settings") { workspace.mcpPanel = nil }.keyboardShortcut(.defaultAction)
-                } else if sheet == .shortcuts || sheet == .settings || sheet == .reminders {
-                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else if sheet == .shortcuts || sheet == .settings || sheet == .reminders || sheet == .calendarEvent {
+                    Button("Done") { dismiss() }.keyboardShortcut(sheet == .calendarEvent ? nil : .defaultAction)
                 } else {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button(sheet == .move ? "Move" : (sheet == .journal ? "Open Entry" : "Save")) { apply() }
@@ -109,6 +112,7 @@ struct WorkspaceDialog: View {
         case .move: "Move Channel"
         case .journal: "Open Journal Entry"
         case .reminders: "Reminders"
+        case .calendarEvent: workspace.calendarReference == nil ? "Link Calendar Event" : "Calendar Event"
         }
     }
 

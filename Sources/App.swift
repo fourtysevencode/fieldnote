@@ -1,4 +1,5 @@
 import AppKit
+import EventKit
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -39,7 +40,7 @@ enum MCPPanel {
 }
 
 enum WorkspaceSheet: String, Identifiable {
-    case shortcuts, settings, folder, tags, move, journal, reminders
+    case shortcuts, settings, folder, tags, move, journal, reminders, calendarEvent
     var id: Self { self }
 }
 
@@ -86,6 +87,8 @@ enum Confirmation: String, Identifiable {
     let onlineMCP = MCPOnlineSession()
     let cloudSync = CloudSync()
     let reminderBook = ReminderBook()
+    @ObservationIgnored @MainActor lazy var calendars = FieldnoteCalendars()
+    var calendarReference: CalendarEventReference?
     let updater = AppUpdater()
     @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
     @ObservationIgnored var checkForUpdates: (() -> Void)?
@@ -145,6 +148,9 @@ enum Confirmation: String, Identifiable {
         if library.isReady {
             restoreSettings()
             cloudSync.load(library: library)
+            if !FieldnoteLocation.isTestBuild {
+                Task { await reminderBook.load(libraryRoot: library.root, calendars: calendars) }
+            }
             library.cloudDidWrite = { [weak self] in
                 Task { @MainActor in
                     guard let self else { return }
@@ -690,7 +696,17 @@ enum Confirmation: String, Identifiable {
         flash(kind == "channel" ? "Channel link copied" : "Server link copied")
     }
 
+    func showCalendarPicker() {
+        calendarReference = nil
+        sheet = .calendarEvent
+    }
+
     func openLibraryLink(_ url: URL) {
+        if let reference = CalendarEventReference(url: url) {
+            calendarReference = reference
+            sheet = .calendarEvent
+            return
+        }
         guard url.scheme == "fieldnote", url.pathComponents.count == 2,
               let id = UUID(uuidString: url.lastPathComponent) else { return }
         switch url.host {
@@ -784,7 +800,11 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if !FieldnoteLocation.isTestBuild { ReminderNotifications.install() }
+        if !FieldnoteLocation.isTestBuild {
+            ReminderNotifications.install()
+            NotificationCenter.default.addObserver(self, selector: #selector(calendarStoreDidChange(_:)),
+                                                   name: .EKEventStoreChanged, object: nil)
+        }
         setUpMenus()
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -872,6 +892,19 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
     func applicationDidBecomeActive(_ notification: Notification) {
         workspace.cloudSync.foreground(true, library: workspace.library)
+        refreshCalendarReminders()
+    }
+
+    @objc private func calendarStoreDidChange(_ notification: Notification) {
+        refreshCalendarReminders()
+    }
+
+    private func refreshCalendarReminders() {
+        Task { @MainActor [weak self] in
+            guard let self, !FieldnoteLocation.isTestBuild, workspace.library.isReady,
+                  workspace.calendars.hasAccess else { return }
+            await workspace.reminderBook.load(libraryRoot: workspace.library.root, calendars: workspace.calendars)
+        }
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -969,6 +1002,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         command("Delete Server…", "", in: file, enabled: { ws.folderContext != nil }) { ws.confirmation = .deleteFolder }
         file.addItem(.separator())
         command("Import Markdown…", "o", in: file, enabled: libraryReady) { ws.importPanel() }
+        command("Link Calendar Event…", "", in: file, enabled: canEdit) { ws.showCalendarPicker() }
         command("Attach Media…", "", in: file, enabled: canEdit) { Task { @MainActor in ws.attachMediaPanel() } }
         command("Export Markdown…", "e", [.command, .shift], in: file, enabled: hasSelection) { ws.exportPanel() }
         command("Show Library in Finder", "", in: file, enabled: libraryReady) {

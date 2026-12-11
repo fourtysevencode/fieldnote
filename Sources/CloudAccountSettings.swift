@@ -4,10 +4,10 @@ import SwiftUI
 struct CloudAccountSettings: View {
     let workspace: Workspace
     let palette: Palette
-    @State private var origin = ""
-    @State private var clientID = ""
-    @State private var confirmingSync = false
-    @State private var copied = false
+    @ViewState private var origin = ""
+    @ViewState private var clientID = ""
+    @ViewState private var confirmingSync = false
+    @ViewState private var copied = false
 
     private var sync: CloudSync { workspace.cloudSync }
 

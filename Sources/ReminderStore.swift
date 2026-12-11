@@ -4,11 +4,13 @@ struct FieldnoteReminder: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
     let title: String
     let dueAt: Date
+    let calendarEvent: CalendarEventReference?
 
-    init(title: String, dueAt: Date, id: UUID = UUID()) {
+    init(title: String, dueAt: Date, id: UUID = UUID(), calendarEvent: CalendarEventReference? = nil) {
         self.id = id
         self.title = title
         self.dueAt = dueAt
+        self.calendarEvent = calendarEvent
     }
 }
 
