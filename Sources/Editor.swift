@@ -4,6 +4,7 @@ import SwiftUI
 enum MarkdownEdit: String, CaseIterable, Identifiable {
     case bold = "Bold", italic = "Italic", heading = "Heading", link = "Link", code = "Inline Code"
     case bullet = "Bulleted List", task = "Checklist", quote = "Quote"
+    case table = "Insert Table", timestamp = "Insert Date & Time"
 
     var id: Self { self }
     var symbol: String {
@@ -16,6 +17,8 @@ enum MarkdownEdit: String, CaseIterable, Identifiable {
         case .bullet: "list.bullet"
         case .task: "checklist"
         case .quote: "quote.opening"
+        case .table: "tablecells"
+        case .timestamp: "calendar.badge.clock"
         }
     }
 
@@ -29,6 +32,8 @@ enum MarkdownEdit: String, CaseIterable, Identifiable {
         case .bullet: "8"
         case .task: "9"
         case .quote: "."
+        case .table: "7"
+        case .timestamp: ";"
         }
     }
 
@@ -46,6 +51,12 @@ struct EditorRequest: Equatable {
 }
 
 final class SourceTextView: NSTextView {
+    var onCancel: (() -> Bool)?
+
+    override func cancelOperation(_ sender: Any?) {
+        if onCancel?() != true { super.cancelOperation(sender) }
+    }
+
     private static let continuation = try! NSRegularExpression(
         pattern: #"^([ \t]*)(?:(\d{1,9})([.)])|([-+*>]))([ \t]+)(\[[ xX]\][ \t]+)?"#
     )
@@ -61,7 +72,8 @@ final class SourceTextView: NSTextView {
             super.insertNewline(sender)
             return
         }
-        if prefix.length == match.range.length {
+        let tail = source.substring(with: NSRange(location: selection.location, length: NSMaxRange(line) - selection.location))
+        if prefix.length == match.range.length, tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             insertText("", replacementRange: prefixRange)
             return
         }
@@ -100,7 +112,23 @@ final class SourceTextView: NSTextView {
         case .bullet: prepend("- ", to: range, source: source)
         case .task: prepend("- [ ] ", to: range, source: source)
         case .quote: prepend("> ", to: range, source: source)
+        case .table: insertTable(after: range, source: source)
+        case .timestamp:
+            insertText(Date.now.formatted(date: .abbreviated, time: .shortened), replacementRange: range)
         }
+    }
+
+    private func insertTable(after selection: NSRange, source: NSString) {
+        let lineRange = source.lineRange(for: NSRange(location: selection.location, length: selection.length))
+        let insertion = NSMaxRange(lineRange)
+        let gap: String
+        if insertion == 0 { gap = "" }
+        else if let last = UnicodeScalar(source.character(at: insertion - 1)), CharacterSet.newlines.contains(last) { gap = "\n" }
+        else { gap = "\n\n" }
+        let header = "Column 1"
+        let table = "| \(header) | Column 2 |\n| --- | --- |\n| Value | Value |\n\n"
+        insertText(gap + table, replacementRange: NSRange(location: insertion, length: 0))
+        setSelectedRange(NSRange(location: insertion + gap.utf16.count + 2, length: header.utf16.count))
     }
 
     private func wrap(_ range: NSRange, source: NSString, before: String, after: String, sample: String) {
@@ -147,6 +175,7 @@ struct MarkdownEditor: NSViewRepresentable {
     let focusRequest: UUID?
     let command: EditorRequest?
     var accessibilityName = "Markdown source"
+    var onCancel: (() -> Bool)? = nil
     var onEdit: (String) -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -195,6 +224,7 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? SourceTextView else { return }
         let coordinator = context.coordinator
         coordinator.onEdit = onEdit
+        editor.onCancel = onCancel
         let changedStyle = coordinator.size != size || coordinator.colors != palette.preview
         if changedStyle {
             coordinator.size = size

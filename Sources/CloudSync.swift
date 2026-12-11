@@ -5,11 +5,13 @@ import Observation
     private(set) var account: CloudAccount?
     private(set) var linkedConfiguration: CloudConfiguration?
     private(set) var busy = false
+    private(set) var needsKeychainAccess = false
     private(set) var message: String?
 
     @ObservationIgnored private var configuration: CloudConfiguration?
     @ObservationIgnored private var credentials: CloudTokens?
     @ObservationIgnored private var expiresAt = Date.distantPast
+    @ObservationIgnored private var unsavedRefreshToken: String?
     @ObservationIgnored private var journal: CloudJournal?
     @ObservationIgnored private var stateURL: URL?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -56,20 +58,49 @@ import Observation
                                                        clientID: journal.configuration.clientID)
             linkedConfiguration = configuration
             self.configuration = configuration
-            if let refresh = try CloudKeychain.read(account: journal.account, configuration: configuration,
-                                                    library: library.root) {
-                credentials = CloudTokens(access_token: "", refresh_token: refresh, expires_in: nil)
-                account = journal.account
-                schedule(library, after: .zero)
-            } else {
-                message = "Sign in to resume syncing this library."
-            }
+            // Access to a legacy login keychain can display a system modal even
+            // with noninteractive query options. Open the library first and
+            // let the user choose how to resume sync from account settings.
+            needsKeychainAccess = true
+            message = "Local notes are ready. Resume Cloud Sync or sign in to sync again."
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return
         } catch {
             cannotLink = journal == nil
             message = cannotLink ? "Fieldnote could not read its sync journal. Your local library is still available."
                 : error.localizedDescription
+        }
+    }
+
+    @MainActor private func resumeStoredSession(library: Library) throws {
+        guard let journal, let configuration else { return }
+        guard let refresh = try CloudKeychain.read(account: journal.account, configuration: configuration,
+                                                   library: library.root) else {
+            needsKeychainAccess = false
+            message = "Sign in to resume syncing this library."
+            return
+        }
+        credentials = CloudTokens(access_token: "", refresh_token: refresh, expires_in: nil)
+        account = journal.account
+        needsKeychainAccess = false
+        message = nil
+        schedule(library, after: .zero)
+    }
+
+    @MainActor func resumeKeychainAccess(library: Library) {
+        guard !busy, needsKeychainAccess else { return }
+        do {
+            if let refresh = unsavedRefreshToken, let account, let configuration {
+                try CloudKeychain.store(refresh, account: account, configuration: configuration, library: library.root)
+                unsavedRefreshToken = nil
+                needsKeychainAccess = false
+                message = nil
+                syncNow(library: library)
+            } else {
+                try resumeStoredSession(library: library)
+            }
+        } catch {
+            message = error.localizedDescription
         }
     }
 
@@ -92,10 +123,11 @@ import Observation
                     try? await CloudWebAuthentication.revoke(refresh, configuration: configuration)
                     throw CloudSyncError.accountMismatch
                 }
-                try CloudKeychain.store(refresh, account: account, configuration: configuration, library: library.root)
             }
             self.configuration = configuration
             self.account = account
+            needsKeychainAccess = journal != nil
+            unsavedRefreshToken = journal == nil ? nil : refresh
             updateCredentials(credentials)
             if journal != nil { schedule(library, after: .zero) }
         } catch {
@@ -107,9 +139,10 @@ import Observation
         guard journal == nil, !cannotLink, let account, let configuration,
               let refresh = credentials?.refresh_token else { return }
         do {
-            try CloudKeychain.store(refresh, account: account, configuration: configuration, library: library.root)
             try save(CloudJournal(account: account, configuration: configuration))
             linkedConfiguration = configuration
+            unsavedRefreshToken = refresh
+            needsKeychainAccess = true
             schedule(library, after: .zero)
         } catch {
             message = error.localizedDescription
@@ -130,6 +163,8 @@ import Observation
         }
         let refresh = credentials?.refresh_token
         credentials = nil
+        unsavedRefreshToken = nil
+        needsKeychainAccess = false
         self.account = nil
         message = "Signed out. This Mac keeps its local library."
         if let refresh {
@@ -440,16 +475,17 @@ import Observation
     }
 
     @MainActor private func accessToken(_ library: Library) async throws -> String {
-        guard let configuration, let account, let credentials else { throw CloudSyncError.authorization }
+        guard let configuration, account != nil, let credentials else { throw CloudSyncError.authorization }
         if !credentials.access_token.isEmpty, expiresAt > Date() { return credentials.access_token }
         guard let refresh = credentials.refresh_token else { throw CloudSyncError.authorization }
         let fetched = try await CloudWebAuthentication.refresh(refresh, configuration: configuration)
-        if let replacement = fetched.refresh_token, replacement != refresh {
-            try CloudKeychain.store(replacement, account: account, configuration: configuration, library: library.root)
-        }
         let updated = CloudTokens(access_token: fetched.access_token, refresh_token: fetched.refresh_token ?? refresh,
                                   expires_in: fetched.expires_in)
         updateCredentials(updated)
+        if let replacement = fetched.refresh_token, replacement != refresh {
+            unsavedRefreshToken = replacement
+            needsKeychainAccess = true
+        }
         return updated.access_token
     }
 

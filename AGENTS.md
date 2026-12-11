@@ -38,7 +38,7 @@ Use the [cloud deployment guide](docs/cloud.md) to confirm which steps are alrea
 
 - [x] Verify the production frontend at [fieldnote.ronakbuilds.tech](https://fieldnote.ronakbuilds.tech/account).
 - [x] Build the universal Mac app and web frontend, run the native MCP smoke suites and Worker/web tests, and check that Wrangler can bundle the Worker. Local fixtures cover Unicode edits, offline merges, conflict copies, and grant revocation.
-- [x] Deploy the [production Worker](https://fieldnote-cloud.rxx4u.workers.dev) with D1 and OAuth KV, apply all three remote D1 migrations, and set the production Worker URL in Vercel.
+- [x] Deploy the [production Worker](https://fieldnote-cloud.rxx4u.workers.dev) with D1 and OAuth KV, apply the remote D1 migrations, and set the production Worker URL in Vercel.
 - [x] Configure the Google OAuth Web client for both production callbacks, install its credentials as Worker secrets, and allow the owner as a Google test user.
 - [ ] Complete Google's production consent setup before opening access beyond the pilot.
 - [x] Provision the public Mac OAuth client with the one-time Worker bootstrap and remove the bootstrap secret.

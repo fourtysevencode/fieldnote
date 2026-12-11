@@ -39,7 +39,7 @@ enum MCPPanel {
 }
 
 enum WorkspaceSheet: String, Identifiable {
-    case shortcuts, settings, folder, tags, move
+    case shortcuts, settings, folder, tags, move, journal, reminders
     var id: Self { self }
 }
 
@@ -58,8 +58,12 @@ enum Confirmation: String, Identifiable {
         didSet { persistSettings() }
     }
     var selectedID: UUID? {
-        didSet { persistSettings() }
+        didSet {
+            if oldValue != selectedID { newEmptyNoteID = nil }
+            persistSettings()
+        }
     }
+    @ObservationIgnored private var newEmptyNoteID: UUID?
     var searchPresented = false
     @ObservationIgnored private var searchReturnFocus: WorkspaceFocus = .list
     var searchSelection: UUID?
@@ -81,6 +85,7 @@ enum Confirmation: String, Identifiable {
     private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     let onlineMCP = MCPOnlineSession()
     let cloudSync = CloudSync()
+    let reminderBook = ReminderBook()
     let updater = AppUpdater()
     @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
     @ObservationIgnored var checkForUpdates: (() -> Void)?
@@ -99,14 +104,17 @@ enum Confirmation: String, Identifiable {
     private(set) var registeringClient: MCPClient?
     private(set) var mcpMessage: String?
 
+    private(set) var channelColors: [UUID: ChannelColor] = [:]
+    private var journalServerID: UUID?
+
     var fontSize = 15 {
         didSet { persistSettings() }
     }
-    var blackAccent: BlackAccent = .lavender {
+    var blackAccent: BlackAccent = .silver {
         didSet { persistSettings() }
     }
 
-    var theme: Theme = .graphite {
+    var theme: Theme = .trueBlack {
         didSet {
             persistSettings()
             applyTheme()
@@ -151,6 +159,8 @@ enum Confirmation: String, Identifiable {
         let savedSettings = library.settings
         let settings = savedSettings ?? Self.previousSettings()
         restoreAppearance(from: settings)
+        channelColors = settings.channelColors ?? [:]
+        journalServerID = settings.journalServerID
         fontSize = min(22, max(12, settings.fontSize ?? 15))
         sort = settings.sort.flatMap(NoteSort.init(rawValue:)) ?? .edited
         mode = settings.mode.flatMap(EditorMode.init(rawValue:)) ?? .preview
@@ -171,8 +181,8 @@ enum Confirmation: String, Identifiable {
     }
 
     private func restoreAppearance(from settings: LibrarySettings) {
-        let savedTheme = settings.theme.flatMap(Theme.init(rawValue:)) ?? .graphite
-        let savedAccent = settings.blackAccent.flatMap(BlackAccent.init(rawValue:)) ?? .lavender
+        let savedTheme = settings.theme.flatMap(Theme.init(rawValue:)) ?? .trueBlack
+        let savedAccent = settings.blackAccent.flatMap(BlackAccent.init(rawValue:)) ?? .silver
         if theme != savedTheme { theme = savedTheme }
         if blackAccent != savedAccent { blackAccent = savedAccent }
     }
@@ -207,7 +217,9 @@ enum Confirmation: String, Identifiable {
                                               lastNote: selectedID, windowFrame: windowFrame,
                                               mcpEnabled: mcpEnabled,
                                               automaticallyChecksForUpdates: automaticallyChecksForUpdates,
-                                              lastLaunchedVersion: appVersion))
+                                              lastLaunchedVersion: appVersion,
+                                              channelColors: channelColors.isEmpty ? nil : channelColors,
+                                              journalServerID: journalServerID))
     }
 
     func restoreWindowFrame(_ window: NSWindow) {
@@ -394,8 +406,21 @@ enum Confirmation: String, Identifiable {
         query = ""
         let note = library.create(folder: folder, tags: tags, pinned: scope == .pinned)
         open(note)
+        newEmptyNoteID = note.id
         if mode == .preview { mode = .write }
         focus(.title)
+    }
+
+    @discardableResult
+    func discardNewEmptyNote(_ note: Note) -> Bool {
+        guard note.id == selectedID, note.id == newEmptyNoteID, !note.trashed,
+              note.title.isEmpty, note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        library.delete(note)
+        if !library.notes.contains(where: { $0.id == note.id }) {
+            selectedID = visibleNotes.first?.id
+            focus(.list)
+        }
+        return true
     }
 
     func focus(_ requested: WorkspaceFocus) {
@@ -622,6 +647,67 @@ enum Confirmation: String, Identifiable {
         }
     }
 
+    func openJournalEntry(for date: Date = .now) {
+        guard library.isReady else { return }
+        let namedJournal = library.folders.first { $0.name.caseInsensitiveCompare("Journal") == .orderedSame }
+        guard let folder = journalServerID.flatMap(library.folder) ?? namedJournal
+                ?? library.saveFolder(named: "Journal", existing: nil, icon: "book.closed.fill") else { return }
+        journalServerID = folder.id
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = Calendar(identifier: .gregorian)
+        format.dateFormat = "yyyy-MM-dd"
+        let title = format.string(from: date)
+        let existing = library.notes.first { !$0.trashed && $0.folderID == folder.id && $0.title == title }
+        let entry = existing ?? library.create(title: title, folder: folder.id)
+        activate(.folder(folder.id))
+        open(entry)
+        persistSettings()
+    }
+
+    func setChannelColor(_ color: ChannelColor?, for note: Note) {
+        guard channelColors[note.id] != color else { return }
+        channelColors[note.id] = color
+        persistSettings()
+    }
+
+    func copyChannelLink(_ note: Note) {
+        copyLibraryLink(label: note.channelTitle, kind: "channel", id: note.id)
+    }
+
+    func copyServerLink(_ id: UUID) {
+        guard let folder = library.folder(id) else { return }
+        copyLibraryLink(label: folder.name, kind: "server", id: id)
+    }
+
+    private func copyLibraryLink(label: String, kind: String, id: UUID) {
+        let escaped = label.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+            .replacingOccurrences(of: "\n", with: " ")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("[\(escaped)](fieldnote://\(kind)/\(id.uuidString.lowercased()))", forType: .string)
+        flash(kind == "channel" ? "Channel link copied" : "Server link copied")
+    }
+
+    func openLibraryLink(_ url: URL) {
+        guard url.scheme == "fieldnote", url.pathComponents.count == 2,
+              let id = UUID(uuidString: url.lastPathComponent) else { return }
+        switch url.host {
+        case "channel":
+            guard let note = library.notes.first(where: { $0.id == id }), !note.trashed else {
+                flash("Channel is unavailable")
+                return
+            }
+            activate(note.folderID.flatMap(library.folder).map { .folder($0.id) } ?? .all)
+            open(note)
+        case "server":
+            guard library.folder(id) != nil else { flash("Server is unavailable"); return }
+            activate(.folder(id))
+        default: break
+        }
+    }
+
     func copyMarkdown() {
         guard let note = selected else { return }
         NSPasteboard.general.clearContents()
@@ -698,6 +784,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !FieldnoteLocation.isTestBuild { ReminderNotifications.install() }
         setUpMenus()
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -868,12 +955,21 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
         command("New Channel", "n", in: file, enabled: libraryReady) { ws.newNote() }
         command("New Server…", "n", [.command, .shift], in: file, enabled: libraryReady) { ws.presentFolder() }
+        let journalMenu = submenu("Journal", in: file)
+        command("Open Today’s Entry", "j", [.command, .option], in: journalMenu, enabled: libraryReady) { ws.openJournalEntry() }
+        command("Open Entry by Date…", "", in: journalMenu, enabled: libraryReady) { ws.sheet = .journal }
+        command("Reminders…", "", in: file, enabled: libraryReady) { ws.sheet = .reminders }
+        file.addItem(.separator())
         command("Server Settings…", "r", [.command, .option], in: file, enabled: { ws.folderContext != nil }) {
             ws.presentFolder(editing: ws.folderContext)
+        }
+        command("Copy Server Link", "", in: file, enabled: { ws.folderContext != nil }) {
+            if let id = ws.folderContext { ws.copyServerLink(id) }
         }
         command("Delete Server…", "", in: file, enabled: { ws.folderContext != nil }) { ws.confirmation = .deleteFolder }
         file.addItem(.separator())
         command("Import Markdown…", "o", in: file, enabled: libraryReady) { ws.importPanel() }
+        command("Attach Media…", "", in: file, enabled: canEdit) { Task { @MainActor in ws.attachMediaPanel() } }
         command("Export Markdown…", "e", [.command, .shift], in: file, enabled: hasSelection) { ws.exportPanel() }
         command("Show Library in Finder", "", in: file, enabled: libraryReady) {
             NSWorkspace.shared.activateFileViewerSelecting([ws.library.root])
@@ -899,6 +995,9 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         system("Copy", #selector(NSText.copy(_:)), "c", in: edit)
         system("Paste", #selector(NSText.paste(_:)), "v", in: edit)
         system("Select All", #selector(NSText.selectAll(_:)), "a", in: edit)
+        command("Copy Channel Link", "", in: edit, enabled: canEdit) {
+            if let note = ws.selected { ws.copyChannelLink(note) }
+        }
         command("Copy Channel as Markdown", "c", [.command, .shift], in: edit, enabled: hasSelection) { ws.copyMarkdown() }
         edit.addItem(.separator())
         command("Search Channels", "f", in: edit, enabled: libraryReady) { ws.showSearch() }
@@ -945,28 +1044,29 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             }
         }
 
-        command("Local MCP", "", in: mcp, enabled: libraryReady, checked: { ws.mcpEnabled }) {
+        let localMCP = submenu("Local", in: mcp)
+        command("Local MCP", "", in: localMCP, enabled: libraryReady, checked: { ws.mcpEnabled }) {
             ws.setMCPEnabled(!ws.mcpEnabled)
         }
-        command("Retry Local MCP", "", in: mcp, enabled: { ws.mcpEnabled && ws.mcpState == .stopped }) {
+        command("Retry Local MCP", "", in: localMCP, enabled: { ws.mcpEnabled && ws.mcpState == .stopped }) {
             ws.startMCP()
         }
-        command("Manual Setup…", "", in: mcp, enabled: { libraryReady() && Bundle.main.executableURL != nil }) {
+        command("Manual Setup…", "", in: localMCP, enabled: { libraryReady() && Bundle.main.executableURL != nil }) {
             ws.showSettings(.manual)
         }
-        let agents = submenu("Add to an Agent", in: mcp)
+        let agents = submenu("Add to an Agent", in: localMCP)
         for client in MCPClient.allCases {
             command(client.rawValue, "", in: agents, enabled: { ws.mcpState == .running && ws.registeringClient == nil }) {
                 ws.showSettings()
                 ws.registerMCP(client)
             }
         }
-        mcp.addItem(.separator())
-        command("Hosted MCP (OAuth)…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.cloudAccount) }
-        command("Online MCP…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.online) }
-        command("Stop Online MCP", "", in: mcp, enabled: {
+        let onlineMCP = submenu("Temporary Online Session", in: mcp)
+        command("Online MCP…", "", in: onlineMCP, enabled: libraryReady) { ws.showSettings(.online) }
+        command("Stop Online MCP", "", in: onlineMCP, enabled: {
             ws.onlineMCP.starting || ws.onlineMCP.connection != nil
         }) { ws.onlineMCP.stop() }
+        command("Hosted MCP (OAuth)…", "", in: mcp, enabled: libraryReady) { ws.showSettings(.cloudAccount) }
 
         system("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", in: windowMenu)
         system("Zoom", #selector(NSWindow.performZoom(_:)), in: windowMenu)

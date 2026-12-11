@@ -82,7 +82,7 @@ def run(bundle):
             servers = check_ok(tool(executable, env, "list_servers"))["servers"]
             assert servers[0]["icon"] == "book.closed.fill"
             declaration = result(executable, env, "tools/list")
-            assert len(declaration["tools"]) == 10
+            assert len(declaration["tools"]) == 11
             found = check_ok(tool(executable, env, "search_channels", {"query": "cafe #planning"}))
             assert found["channels"][0]["id"] == note_id.lower()
             assert found["channels"][0]["title"] == "Café-research"

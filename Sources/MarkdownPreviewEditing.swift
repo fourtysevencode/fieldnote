@@ -63,8 +63,11 @@ enum MarkdownPreviewEditing {
         if (!document.body.classList.contains("fieldnote-editable") ||
             !(event.target instanceof Element) ||
             event.target.closest("a, button, input")) return;
-        let block = event.target;
-        while (block.parentElement && block.parentElement !== document.body) block = block.parentElement;
+        const container = event.target.closest("li[data-sourcepos], table[data-sourcepos]");
+        let block = container ?? event.target;
+        if (!container) {
+            while (block.parentElement && block.parentElement !== document.body) block = block.parentElement;
+        }
         const source = block.dataset.sourcepos;
         if (!/^\\d+:\\d+-\\d+:\\d+$/.test(source ?? "")) return;
         event.preventDefault();

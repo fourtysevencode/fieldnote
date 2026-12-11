@@ -29,7 +29,17 @@ Quick Search looks through channel names, Markdown text, and tags. Start a term 
 
 Spaces in channel names become hyphens. In **Live** mode, double-click a rendered block or focus it and press Return to edit its Markdown from the preview pane. The source and preview update as you type. Use `- [ ]` or `- [x]` for clickable checkboxes in lists, table cells, and inline text.
 
+Choose **File → Attach Media…** to add a raster image, audio file, or video file to the selected channel. Images appear in the Markdown preview. Audio and video links open in the Mac’s default app. Fieldnote copies attachments into **Documents/Fieldnote/Attachments** on that Mac. Cloud Sync and Markdown export carry the links while the files stay in that folder.
+
 Every regular Fieldnote build opens the same **Documents/Fieldnote** library, including your channels, server icons, and app settings. **File → Show Library in Finder** takes you there. On upgrade, Fieldnote copies your earlier library from Application Support and keeps the original copy. Export a channel as a standard `.md` file to use it in another app.
+
+## Organize and write
+
+- Use **File → Reminders…** for a countdown or a scheduled alert. Reminders stay on this Mac.
+- Use **File → Journal** to open today’s daily channel or choose a date. Journal entries are regular channels in the Journal server.
+- Use **Copy Channel Link** or **Copy Server Link**, then paste the Markdown link into another Fieldnote note. Open the link from the preview. Choose **Channel Color** from a channel’s context menu to color its icon on this Mac.
+- In **Format**, insert a Markdown table with **⇧⌘7** or the current date and time with **⇧⌘;**. In Live View, double-click a rendered block or focus it and press Return to edit it.
+- Fieldnote opens local notes without accessing the login Keychain. In **Settings → Account and Sync**, use **Sign In…** to start a sync session, or **Resume Cloud Sync…** to use a saved session. **Save Sync Session…** stores the current session in Keychain on request.
 
 ## Connect an agent over local MCP
 
@@ -64,7 +74,7 @@ Install the Xcode command-line tools. Then run:
 open build/Fieldnote.app
 ```
 
-Set `FIELDNOTE_ARCH=universal` for both Apple silicon and Intel slices. Set `FIELDNOTE_SDK` to override the selected SDK. Run `python3 Tests/smoke.py` to check upgrades, library migration, and local MCP. Run `python3 Tests/online_smoke.py` after building to check Online MCP with disposable notes. Pass `--quick` to test a temporary Cloudflare link.
+Set `FIELDNOTE_ARCH=universal` for both Apple silicon and Intel slices. Set `FIELDNOTE_SDK` to override the selected SDK. If you have a macOS code-signing certificate, set `FIELDNOTE_CODESIGN_IDENTITY` to use it. Run `python3 Tests/smoke.py` to check upgrades, library migration, and local MCP. Run `python3 Tests/online_smoke.py` after building to check Online MCP with disposable notes. Pass `--quick` to test a temporary Cloudflare link.
 
 Fieldnote uses SwiftUI and AppKit for the interface, WebKit for Markdown preview, and [cmark-gfm](https://github.com/github/cmark-gfm) for Markdown parsing. The vendored parser’s version and license are in `Vendor/cmark-gfm`. The interface was built with the [macOS design skill](https://github.com/ceorkm/macos-design-skill).
 

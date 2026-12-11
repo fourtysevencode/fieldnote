@@ -96,7 +96,7 @@ def verify(connection, url, full_access):
     if full_access:
         assert names == read_tools | {
             "create_channel", "update_channel", "trash_channel", "restore_channel",
-            "list_servers", "create_server", "update_server"
+            "list_servers", "create_server", "update_server", "delete_server"
         }
         verify_full_access(connection, tool)
         return
@@ -108,7 +108,7 @@ def verify(connection, url, full_access):
     assert tool("read_channel", {"channel_id": connection["unshared"]})["isError"]
     assert tool("read_channel", {"channel_id": connection["trashed"]})["isError"]
     for name in ("create_channel", "update_channel", "trash_channel", "restore_channel",
-                 "list_servers", "create_server", "update_server"):
+                 "list_servers", "create_server", "update_server", "delete_server"):
         assert tool(name)["isError"]
     shared_uri = f"fieldnote://channels/{connection['shared']}.md"
     status, result = rpc("resources/list")
@@ -144,12 +144,18 @@ def verify_full_access(connection, tool):
     update = {"channel_id": note["id"], "expected_revision": note["revision"], "find": "Before",
               "replace": "After", "server_id": server["id"], "tags": ["fixture"], "pinned": True}
     saved = call("update_channel", update)["channel"]
+    deletion = {"server_id": server["id"], "expected_revision": server["revision"]}
+    assert tool("delete_server", deletion)["isError"]
     assert saved["server_id"] == server["id"] and saved["tags"] == ["fixture"] and saved["pinned"]
     assert tool("update_channel", update)["isError"]
     assert call("read_channel", {"channel_id": note["id"]})["channel"]["markdown"] == "After"
     trashed = call("trash_channel", {"channel_id": saved["id"], "expected_revision": saved["revision"]})["channel"]
     assert all(entry["id"] != saved["id"] for entry in call("list_channels")["channels"])
-    call("restore_channel", {"channel_id": trashed["id"], "expected_revision": trashed["revision"]})
+    assert tool("delete_server", deletion)["isError"]
+    restored = call("restore_channel", {"channel_id": trashed["id"], "expected_revision": trashed["revision"]})["channel"]
+    call("update_channel", {"channel_id": restored["id"], "expected_revision": restored["revision"], "server_id": ""})
+    assert call("delete_server", deletion)["deleted"]
+    assert not call("list_servers")["servers"]
     assert call("search_channels", {"query": "After"})["channels"][0]["id"] == saved["id"]
 
 

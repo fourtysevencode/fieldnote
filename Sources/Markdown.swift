@@ -5,7 +5,7 @@ import WebKit
 enum Markdown {
     private static let extensionsRegistered: Void = cmark_gfm_core_extensions_ensure_registered()
 
-    static func fragment(_ text: String) -> String {
+    static func fragment(_ text: String, heading: String? = nil) -> String {
         _ = extensionsRegistered
         let tasks = TaskRendering(text)
         let options = CMARK_OPT_VALIDATE_UTF8 | CMARK_OPT_SOURCEPOS | CMARK_OPT_FOOTNOTES
@@ -23,14 +23,19 @@ enum Markdown {
             return ""
         }
         defer { free(rendered) }
-        return tasks.html(String(cString: rendered))
+        let body = tasks.html(String(cString: rendered))
+        guard let heading else { return body }
+        let title = heading.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "<h1 class=\"channel-title\">\(title)</h1>\n" + body
     }
 
     static func page(fragment: String, colors: PreviewColors, size: Int, liveEditing: Bool = false) -> String {
         let hex = PreviewColors.hex
         return """
         <!doctype html><html lang="en"><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: \(MediaAttachment.scheme):;">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Markdown preview</title>
         <style>
@@ -51,12 +56,15 @@ enum Markdown {
         h1, h2, h3, h4, h5, h6 { letter-spacing: -.02em; line-height: 1.22; margin: 1.35em 0 .55em; }
         h1, h2 { font-family: ui-serif, Georgia, serif; font-weight: 650; }
         h1 { font-size: 1.8em; } h2 { font-size: 1.46em; } h3 { font-size: 1.19em; }
+        .channel-title { font-size: 1.55em; margin-bottom: .85em; overflow-wrap: anywhere; }
         body > :first-child { margin-top: 0; }
         ul, ol { padding-left: 1.55em; margin: .55em 0 1.2em; }
         li { padding-left: .08em; margin-bottom: .36em; }
         li > ul, li > ol { margin: .35em 0; }
         li::marker { color: var(--accent); }
-        li:has(> .task:not(.task-inline)), li:has(> p > .task:not(.task-inline)) { list-style: none; position: relative; }
+        li:has(> .task:not(.task-inline)), li:has(> p > .task:not(.task-inline)) {
+          list-style: none; position: relative; min-height: 1.65em;
+        }
         .task { position: absolute; left: -1.45em; top: .32em; display: inline-flex;
                 width: 1em; height: 1em; justify-content: center; align-items: center;
                 border: 1px solid var(--accent); border-radius: .26em; text-decoration: none;
@@ -91,13 +99,18 @@ struct MarkdownPreview: NSViewRepresentable {
     let colors: PreviewColors
     let allowTaskEditing: Bool
     let focusRequest: UUID?
+    var heading: String? = nil
     var onEditBlock: ((PreviewSourceBlock, String) -> Void)? = nil
+    let attachmentRoot: URL
+    var onOpenAttachment: (URL) -> Void
+    var onOpenLibraryLink: (URL) -> Void
     var onToggle: (Markdown.TaskPosition) -> Void
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.setURLSchemeHandler(context.coordinator.attachmentImages, forURLScheme: MediaAttachment.scheme)
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "fieldnoteEdit")
         configuration.userContentController.addUserScript(WKUserScript(
             source: MarkdownPreviewEditing.script, injectionTime: .atDocumentEnd,
@@ -111,23 +124,27 @@ struct MarkdownPreview: NSViewRepresentable {
         return view
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(attachmentRoot: attachmentRoot) }
 
     func updateNSView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onToggle = allowTaskEditing ? onToggle : nil
         coordinator.onEditBlock = onEditBlock
+        coordinator.onOpenAttachment = onOpenAttachment
+        coordinator.onOpenLibraryLink = onOpenLibraryLink
         if let focusRequest, focusRequest != coordinator.focusRequest {
             coordinator.focusRequest = focusRequest
             DispatchQueue.main.async { [weak view] in
                 if let view { view.window?.makeFirstResponder(view) }
             }
         }
-        coordinator.request(.init(text: text, size: size, colors: colors, liveEditing: onEditBlock != nil), in: view)
+        coordinator.request(.init(text: text, size: size, colors: colors, liveEditing: onEditBlock != nil,
+                                  heading: heading), in: view)
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.render?.cancel()
+        coordinator.attachmentImages.cancelLoads()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "fieldnoteEdit",
                                                                                 contentWorld: .defaultClient)
         view.navigationDelegate = nil
@@ -139,18 +156,26 @@ struct MarkdownPreview: NSViewRepresentable {
         let size: Int
         let colors: PreviewColors
         let liveEditing: Bool
+        let heading: String?
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        let attachmentImages: AttachmentImageHandler
         var focusRequest: UUID?
         var render: Task<Void, Never>?
         var onEditBlock: ((PreviewSourceBlock, String) -> Void)?
         var onToggle: ((Markdown.TaskPosition) -> Void)?
+        var onOpenLibraryLink: ((URL) -> Void)?
+        var onOpenAttachment: ((URL) -> Void)?
         private var desired: RenderInput?
         private var displayed: RenderInput?
         private var lastFragment: String?
         private var navigation: WKNavigation?
         private var pageReady = false
+
+        init(attachmentRoot: URL) {
+            attachmentImages = AttachmentImageHandler(root: attachmentRoot)
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let source = displayed?.text, desired?.text == source,
@@ -176,11 +201,14 @@ struct MarkdownPreview: NSViewRepresentable {
                 guard !Task.isCancelled, let input = desired else { return }
 
                 let fragment: String
-                if let lastFragment, input.text == displayed?.text {
+                if let lastFragment, input.text == displayed?.text, input.heading == displayed?.heading {
                     fragment = lastFragment
                 } else {
                     let source = input.text
-                    fragment = await Task.detached(priority: .userInitiated) { Markdown.fragment(source) }.value
+                    let heading = input.heading
+                    fragment = await Task.detached(priority: .userInitiated) {
+                        Markdown.fragment(source, heading: heading)
+                    }.value
                 }
                 guard !Task.isCancelled else { return }
                 let styleChanged = input.colors != displayed?.colors || input.size != displayed?.size
@@ -271,6 +299,10 @@ struct MarkdownPreview: NSViewRepresentable {
             if action.navigationType == .linkActivated {
                 if url.scheme == "fieldnote-task", url.host == "offset", let offset = Int(url.lastPathComponent) {
                     if desired?.text == displayed?.text { onToggle?(Markdown.TaskPosition(offset: offset)) }
+                } else if url.scheme == "fieldnote" {
+                    onOpenLibraryLink?(url)
+                } else if url.scheme == MediaAttachment.scheme {
+                    onOpenAttachment?(url)
                 } else if ["https", "http", "mailto"].contains(url.scheme ?? "") {
                     NSWorkspace.shared.open(url)
                 }

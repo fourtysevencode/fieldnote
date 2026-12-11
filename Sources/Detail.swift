@@ -122,7 +122,9 @@ struct NoteDetail: View {
                 Button("Edit Tags…") { workspace.sheet = .tags }
                 Button("Move Channel…") { workspace.sheet = .move }
                 Button("Duplicate Channel") { workspace.duplicate() }
+                Button("Attach Media…") { workspace.attachMediaPanel() }
                 Divider()
+                Button("Copy Channel Link") { workspace.copyChannelLink(note) }
                 Button("Copy Markdown") { workspace.copyMarkdown() }
                 Button("Export Markdown…") { workspace.exportPanel() }
                 ShareLink(item: note.markdownFile)
@@ -157,6 +159,9 @@ struct NoteDetail: View {
                     }))
                     .textFieldStyle(.plain)
                     .focused($titleFocused)
+                    .onKeyPress(.escape) {
+                        titleFocused && workspace.discardNewEmptyNote(note) ? .handled : .ignored
+                    }
                     .onSubmit { workspace.focus(.editor) }
                     .accessibilityLabel("Channel name")
                     .accessibilityHint("Spaces become hyphens")
@@ -237,7 +242,8 @@ struct NoteDetail: View {
             ZStack(alignment: .topLeading) {
                 MarkdownEditor(text: note.body, size: workspace.fontSize, palette: palette,
                                focusRequest: workspace.focusRequest?.target == .editor ? workspace.focusRequest?.id : nil,
-                               command: workspace.editorRequest) { value in
+                               command: workspace.editorRequest,
+                               onCancel: { workspace.discardNewEmptyNote(note) }) { value in
                     workspace.library.change(note) { $0.body = value }
                 }
                 if note.body.isEmpty {
@@ -258,10 +264,11 @@ struct NoteDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             if mode.usesTwoPanes {
                 HStack {
-                    Label(mode == .live ? "Live preview" : "Preview", systemImage: "eye")
+                    Label(mode == .live ? "Editable live preview" : "Preview", systemImage: "eye")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.soft)
                         .accessibilityAddTraits(.isHeader)
+                        .help(mode == .live ? "Double-click a block or focus it and press Return to edit" : "Markdown preview")
                     Spacer(minLength: 4)
                     if mode == .live {
                         Button(liveEdit == nil ? "Edit Markdown" : "Done") {
@@ -279,12 +286,15 @@ struct NoteDetail: View {
             }
             if let edit = liveEdit, mode == .live {
                 MarkdownEditor(text: edit.markdown, size: workspace.fontSize, palette: palette,
-                               focusRequest: edit.id, command: nil, accessibilityName: "Markdown in Live View") { value in
+                               focusRequest: edit.id, command: nil, accessibilityName: "Markdown in Live View",
+                               onCancel: {
+                                   if !workspace.discardNewEmptyNote(note) { finishLiveEdit() }
+                                   return true
+                               }) { value in
                     updateLiveEdit(id: edit.id, markdown: value)
                 }
                 .id(edit.id)
                 .frame(minHeight: 72, idealHeight: 125, maxHeight: 160)
-                .onExitCommand(perform: finishLiveEdit)
                 line
             }
             ZStack(alignment: .topLeading) {
@@ -292,7 +302,11 @@ struct NoteDetail: View {
                     MarkdownPreview(text: note.body, size: workspace.fontSize, colors: palette.preview,
                                     allowTaskEditing: !note.trashed,
                                     focusRequest: workspace.focusRequest?.target == .reader ? workspace.focusRequest?.id : nil,
-                                    onEditBlock: mode == .live ? editPreviewBlock : nil) { position in
+                                    heading: mode.usesTwoPanes && !note.title.isEmpty ? note.channelTitle : nil,
+                                    onEditBlock: mode == .live ? editPreviewBlock : nil,
+                                    attachmentRoot: workspace.library.root,
+                                    onOpenAttachment: workspace.openAttachment,
+                                    onOpenLibraryLink: workspace.openLibraryLink) { position in
                         if let content = Markdown.toggleTask(at: position, in: note.body) {
                             workspace.library.change(note, immediate: true) { $0.body = content }
                         }
@@ -336,8 +350,8 @@ struct NoteDetail: View {
     private var formatBar: some View {
         ViewThatFits(in: .horizontal) {
             formatButtons(MarkdownEdit.allCases)
-            formatButtons([.bold, .italic, .heading, .task])
-            formatButtons([.bold, .task])
+            formatButtons([.bold, .italic, .heading, .task, .table])
+            formatButtons([.bold, .task, .table])
         }
 
     }

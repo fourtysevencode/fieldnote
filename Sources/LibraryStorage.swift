@@ -68,6 +68,8 @@ struct LibrarySettings: Codable, Equatable, Sendable {
     var mcpEnabled: Bool?
     var automaticallyChecksForUpdates: Bool?
     var lastLaunchedVersion: String?
+    var channelColors: [UUID: ChannelColor]?
+    var journalServerID: UUID?
 }
 
 struct LibraryStarterRecords: Codable, Sendable {

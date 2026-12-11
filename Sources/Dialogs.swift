@@ -7,6 +7,7 @@ struct WorkspaceDialog: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var text = ""
     @ViewState private var destination = ""
+    @State private var journalDate = Date.now
     @ViewState private var serverIcon = "folder.fill"
     @FocusState private var editing: Bool
 
@@ -45,6 +46,9 @@ struct WorkspaceDialog: View {
                     }
                 }
             case .tags: input("Tags", hint: "Separate tags with commas. Search for them with #.")
+            case .reminders:
+                ReminderControls(libraryRoot: workspace.library.root, palette: palette, book: workspace.reminderBook)
+            case .journal: DatePicker("Entry date", selection: $journalDate, displayedComponents: .date)
             case .move:
                 Picker("Destination", selection: $destination) {
                     Text("All Channels (no server)").tag("")
@@ -57,11 +61,11 @@ struct WorkspaceDialog: View {
                 Spacer()
                 if mcpPanel != nil {
                     Button("Back to Settings") { workspace.mcpPanel = nil }.keyboardShortcut(.defaultAction)
-                } else if sheet == .shortcuts || sheet == .settings {
+                } else if sheet == .shortcuts || sheet == .settings || sheet == .reminders {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(sheet == .move ? "Move" : "Save") { apply() }
+                    Button(sheet == .move ? "Move" : (sheet == .journal ? "Open Entry" : "Save")) { apply() }
                         .disabled(sheet == .folder && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -103,6 +107,8 @@ struct WorkspaceDialog: View {
         case .folder: workspace.folderBeingEdited == nil ? "New Server" : "Server Settings"
         case .tags: "Edit Tags"
         case .move: "Move Channel"
+        case .journal: "Open Journal Entry"
+        case .reminders: "Reminders"
         }
     }
 
@@ -114,34 +120,44 @@ struct WorkspaceDialog: View {
     }
 
     private var settings: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Picker("Color theme", selection: $workspace.theme) {
-                ForEach(Theme.allCases) { theme in
-                    Label(theme.rawValue, systemImage: theme.symbol).tag(theme)
-                }
-            }
-            if workspace.theme == .trueBlack {
-                HStack(spacing: 9) {
-                    Circle().fill(workspace.blackAccent.swatch).frame(width: 15, height: 15)
-                        .accessibilityHidden(true)
-                    Picker("True Black accent", selection: $workspace.blackAccent) {
-                        ForEach(BlackAccent.allCases) { accent in Text(accent.rawValue).tag(accent) }
+        VStack(alignment: .leading, spacing: 12) {
+            settingsGroup("Appearance") {
+                Picker("Color theme", selection: $workspace.theme) {
+                    ForEach(Theme.allCases) { theme in
+                        Label(theme.rawValue, systemImage: theme.symbol).tag(theme)
                     }
                 }
+                if workspace.theme == .trueBlack {
+                    HStack(spacing: 9) {
+                        Circle().fill(workspace.blackAccent.swatch).frame(width: 15, height: 15)
+                            .accessibilityHidden(true)
+                        Picker("True Black accent", selection: $workspace.blackAccent) {
+                            ForEach(BlackAccent.allCases) { accent in Text(accent.rawValue).tag(accent) }
+                        }
+                    }
+                }
+                Stepper("Markdown text size: \(workspace.fontSize) pt", value: $workspace.fontSize, in: 12...22)
             }
-            Stepper("Markdown text size: \(workspace.fontSize) pt", value: $workspace.fontSize, in: 12...22)
-            Divider()
-            Toggle("Automatically check for updates", isOn: $workspace.automaticallyChecksForUpdates)
-            Button("Check for Updates…") { workspace.checkForUpdates?() }
-                .disabled(workspace.updater.busy || workspace.checkForUpdates == nil)
-            if let message = workspace.updater.message {
-                Text(message).font(.system(size: 11.5)).foregroundStyle(palette.muted)
-                    .accessibilityAddTraits(.updatesFrequently)
+            settingsGroup("Updates") {
+                Toggle("Automatically check for updates", isOn: $workspace.automaticallyChecksForUpdates)
+                Button("Check for Updates…") { workspace.checkForUpdates?() }
+                    .disabled(workspace.updater.busy || workspace.checkForUpdates == nil)
+                if let message = workspace.updater.message {
+                    Text(message).font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
             }
-            Divider()
-            Button("Account and Sync…") { workspace.mcpPanel = .cloudAccount }
-            Divider()
-            mcpSettings
+            settingsGroup("Connections") {
+                Button("Account and Sync…") { workspace.mcpPanel = .cloudAccount }
+                mcpSettings
+            }
+        }
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        GroupBox(title) {
+            VStack(alignment: .leading, spacing: 8, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -205,7 +221,8 @@ struct WorkspaceDialog: View {
                 ])
                 shortcutGroup("Markdown", [
                     ("Bold / Italic", "⌘B / ⌘I"), ("Heading", "⇧⌘H"),
-                    ("Insert link", "⌘L"), ("Checklist", "⇧⌘9"), ("Bulleted list", "⇧⌘8")
+                    ("Insert link", "⌘L"), ("Checklist", "⇧⌘9"), ("Bulleted list", "⇧⌘8"),
+                    ("Insert table", "⇧⌘7"), ("Insert date & time", "⇧⌘;")
                 ])
             }
             VStack(alignment: .leading, spacing: 16) {
@@ -243,6 +260,7 @@ struct WorkspaceDialog: View {
             workspace.finishFolder(name: text, icon: serverIcon)
         case .tags: workspace.setTags(text)
         case .move: workspace.move(to: UUID(uuidString: destination))
+        case .journal: workspace.openJournalEntry(for: journalDate)
         default: break
         }
         dismiss()

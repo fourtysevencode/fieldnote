@@ -134,6 +134,18 @@ enum FieldnoteMCP {
         case .listServers:
             return ["servers": library.folders.map(serverState),
                     "available_icons": Folder.icons.map { ["symbol": $0.0, "name": $0.1] }]
+        case .deleteServer:
+            let id = try arguments.requiredUUID("server_id")
+            guard let server = library.folder(id) else { throw ToolProblem("Server does not exist.") }
+            try verifyRevision(arguments, actual: revision(server))
+            guard !library.notes.contains(where: { $0.folderID == id }) else {
+                throw ToolProblem("Move the server’s channels, including any in Trash, before deleting it.")
+            }
+            try checkBeforeWrite(library)
+            library.removeFolder(id)
+            guard library.folder(id) == nil else { throw ToolProblem("The server could not be deleted.") }
+            try checkAfterWrite(library, changeID: identifier(id))
+            return ["server_id": identifier(id), "deleted": true]
         case .createServer, .updateServer:
             var server: Folder?
             if tool == .updateServer {
@@ -535,6 +547,7 @@ enum FieldnoteMCP {
         case listServers = "fieldnote_list_servers"
         case createServer = "fieldnote_create_server"
         case updateServer = "fieldnote_update_server"
+        case deleteServer = "fieldnote_delete_server"
 
         var availableReadOnly: Bool {
             switch self {
@@ -555,6 +568,7 @@ enum FieldnoteMCP {
             case .listServers: "List servers, their revisions, and available server icon names."
             case .createServer: "Create a new server to organize channels."
             case .updateServer: "Rename a server or change its icon. Supply the expected_revision from fieldnote_list_servers."
+            case .deleteServer: "Delete an empty server. Move its channels, including any in Trash, first. Use the latest server revision."
             }
         }
 
@@ -600,6 +614,8 @@ enum FieldnoteMCP {
                 return ([:], [])
             case .createServer:
                 return (["name": Self.field("string", "The new server name."), "icon": icon], ["name"])
+            case .deleteServer:
+                return (["server_id": serverID, "expected_revision": expected], ["server_id", "expected_revision"])
             case .updateServer:
                 return (["server_id": serverID, "expected_revision": expected,
                          "name": Self.field("string", "The new server name."), "icon": icon],
@@ -613,7 +629,7 @@ enum FieldnoteMCP {
             return ["name": rawValue, "description": description,
                     "inputSchema": ["type": "object", "properties": parameters.properties,
                                     "required": parameters.required, "additionalProperties": false],
-                    "annotations": ["readOnlyHint": readOnly, "destructiveHint": self == .trashChannel || self == .updateChannel,
+                    "annotations": ["readOnlyHint": readOnly, "destructiveHint": self == .trashChannel || self == .updateChannel || self == .deleteServer,
                                     "idempotentHint": readOnly, "openWorldHint": false]]
         }
 

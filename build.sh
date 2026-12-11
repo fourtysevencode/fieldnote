@@ -68,5 +68,5 @@ if [[ -n "$cloudURL" ]]; then
     plutil -insert FieldnoteOAuthClientID -string "$cloudClient" "$app/Contents/Info.plist"
 fi
 cp Resources/Fieldnote.icns Resources/UpdateSigningKey.txt "$vendor/COPYING" "$app/Contents/Resources/"
-codesign --force --sign - "$app"
+codesign --force --sign "${FIELDNOTE_CODESIGN_IDENTITY:--}" "$app"
 printf '\nBuilt %s\n' "$app"

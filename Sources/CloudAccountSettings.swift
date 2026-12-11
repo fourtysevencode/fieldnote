@@ -44,6 +44,17 @@ struct CloudAccountSettings: View {
                 }
                 .disabled(sync.busy || origin.isEmpty || clientID.isEmpty)
             }
+            if sync.needsKeychainAccess {
+                if sync.account != nil {
+                    Text("Allow Keychain access to keep this Cloud Sync session after quitting.")
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button(sync.account == nil ? "Resume Cloud Sync…" : "Save Sync Session…") {
+                    sync.resumeKeychainAccess(library: workspace.library)
+                }
+                    .disabled(sync.busy)
+            }
             if let configuration = sync.linkedConfiguration {
                 Divider()
                 Text("Hosted MCP (OAuth)").fontWeight(.semibold)
@@ -52,8 +63,10 @@ struct CloudAccountSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Copy MCP URL") {
+                        let url = configuration.origin.absoluteString == "https://fieldnote-cloud.rxx4u.workers.dev"
+                            ? "https://fieldnote.ronakbuilds.tech/mcp" : configuration.endpoint("mcp").absoluteString
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(configuration.endpoint("mcp").absoluteString, forType: .string)
+                        NSPasteboard.general.setString(url, forType: .string)
                         copied = true
                     }
                     Link("Open ChatGPT", destination: URL(string: "https://chatgpt.com")!)

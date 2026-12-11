@@ -27,6 +27,22 @@ enum Theme: String, CaseIterable, Identifiable {
     }
 }
 
+enum ChannelColor: String, Codable, CaseIterable, Identifiable, Sendable {
+    case blue = "Blue", green = "Green", orange = "Orange", purple = "Purple", red = "Red"
+
+    var id: Self { self }
+
+    var swatch: Color {
+        switch self {
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .purple: .purple
+        case .red: .red
+        }
+    }
+}
+
 enum BlackAccent: String, CaseIterable, Identifiable {
     case lavender = "Lavender"
     case blue = "Sky Blue"
@@ -73,7 +89,7 @@ struct Palette {
     private let colors: ThemeColors
     var dark: Bool { theme.isDark }
 
-    init(theme: Theme, systemDark: Bool, blackAccent: BlackAccent = .lavender) {
+    init(theme: Theme, systemDark: Bool, blackAccent: BlackAccent = .silver) {
         self.theme = theme == .system ? (systemDark ? .graphite : .daylight) : theme
         let accent = blackAccent.colors
         colors = switch self.theme {

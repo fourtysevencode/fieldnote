@@ -223,7 +223,8 @@ struct NoteList: View {
     }
 
     private func row(_ note: Note) -> some View {
-        ChannelRow(note: note, palette: palette, selected: workspace.selectedID == note.id) { workspace.open(note) }
+        ChannelRow(note: note, palette: palette, selected: workspace.selectedID == note.id,
+                   color: workspace.channelColors[note.id]) { workspace.open(note) }
             .onDrag { note.itemProvider() }
             .contextMenu {
                 if note.trashed {
@@ -235,6 +236,16 @@ struct NoteList: View {
                     Button(note.pinned ? "Unpin Channel" : "Pin Channel") { workspace.open(note); workspace.togglePin() }
                     Button("Edit Tags…") { workspace.open(note); workspace.sheet = .tags }
                     Button("Move Channel…") { workspace.open(note); workspace.sheet = .move }
+                    Button("Copy Channel Link") { workspace.copyChannelLink(note) }
+                    Menu("Channel Color") {
+                        Picker("Channel Color", selection: Binding(
+                            get: { workspace.channelColors[note.id] },
+                            set: { workspace.setChannelColor($0, for: note) }
+                        )) {
+                            Text("Default").tag(nil as ChannelColor?)
+                            ForEach(ChannelColor.allCases) { color in Text(color.rawValue).tag(Optional(color)) }
+                        }
+                    }
                     Button("Export Markdown…") { workspace.open(note); workspace.exportPanel() }
                     Button("Move to Trash", role: .destructive) { workspace.open(note); workspace.trashOrRestore() }
                 }
@@ -247,6 +258,7 @@ private struct ChannelRow: View {
     let note: Note
     let palette: Palette
     let selected: Bool
+    let color: ChannelColor?
     let action: () -> Void
     @ViewState private var hovering = false
 
@@ -255,7 +267,7 @@ private struct ChannelRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "number")
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(selected ? palette.accent : palette.soft)
+                    .foregroundStyle(color?.swatch ?? (selected ? palette.accent : palette.soft))
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
@@ -274,13 +286,13 @@ private struct ChannelRow: View {
             .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
             .background(selected ? palette.tint : (hovering ? palette.hovering : .clear), in: RoundedRectangle(cornerRadius: 6))
             .overlay(alignment: .leading) {
-                if selected { Capsule().fill(palette.accent).frame(width: 2, height: 21).padding(.leading, 1) }
+                if selected { Capsule().fill(color?.swatch ?? palette.accent).frame(width: 2, height: 21).padding(.leading, 1) }
             }
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(note.channelTitle)
-        .accessibilityValue(selected ? "Selected" : note.summary)
+        .accessibilityValue((color.map { "\($0.rawValue). " } ?? "") + (selected ? "Selected" : note.summary))
     }
 }
