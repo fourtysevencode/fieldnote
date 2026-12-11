@@ -35,7 +35,7 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 
 ## Organize and write
 
-- Use **File → Reminders…** for a countdown or a scheduled alert. Choose **On This Mac Only** or connect Calendar and select a destination for that reminder.
+- Use **File → Reminders…** to create and manage countdowns and scheduled alerts. The bell in the editor toolbar or **⇧⌘B** opens **Insert Reminder…**. Create a reminder, pick an upcoming event under **From Calendar**, or reuse one under **Saved**. Open the resulting link in the preview to see the countdown, mark it complete, or reopen it.
 - Use **File → Journal** to open today’s daily channel or choose a date. Journal entries are regular channels in the Journal server.
 - Use **Copy Channel Link** or **Copy Server Link**, then paste the Markdown link into another Fieldnote note. Open the link from the preview. Choose **Channel Color** from a channel’s context menu to color its icon on this Mac.
 - In **Format**, insert a Markdown table with **⇧⌘7** or the current date and time with **⇧⌘;**. In Live View, double-click a rendered block or focus it and press Return to edit it.
@@ -45,7 +45,8 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 
 Connect Google Calendar, iCloud, Outlook or Microsoft Exchange, or another CalDAV provider in [Apple Calendar on your Mac](https://support.apple.com/guide/calendar/add-or-delete-calendar-accounts-icl4308d6701/mac). Teams meetings appear through their Outlook or Exchange calendar. Fieldnote asks for Calendar access when you choose to connect it, and every new reminder starts with **On This Mac Only**.
 
-- Selecting a writable calendar creates a calendar event at the reminder’s due time. macOS handles provider sync. Fieldnote picks up changes to the event’s title or start time while the app is running or when you reopen it, and reschedules the Mac notification. Removing a local alert leaves its calendar event in place.
+- Select a writable calendar during creation or choose **Upload to Calendar** in the details of an upcoming local reminder. macOS syncs the resulting event to the provider. **From Calendar** links a reminder to the original event and sets the Mac alert for its start time. Fieldnote follows title and start time changes while it is running or when you reopen it.
+- Reminder alerts and completion are stored on this Mac. Markdown notes retain their reminder links when synced or exported. Marking a reminder complete or removing it leaves the calendar event in place.
 - Use **File → Link Calendar Event…** to search a one-month window from the date you select. Insert the link into the selected note. Fieldnote stores the event’s title and original date in Markdown, so the reference remains readable when a calendar is unavailable. Open the link in the preview to see current details on a Mac with that calendar connected.
 - Fieldnote opens provider links when you choose them in an event’s details. Calendar access and notification access can be managed in macOS System Settings.
 

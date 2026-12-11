@@ -33,7 +33,7 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     static func schedule(_ reminder: FieldnoteReminder) async throws {
         let interval = reminder.dueAt.timeIntervalSinceNow
-        guard interval > 0 else { return }
+        guard reminder.completedAt == nil, interval > 0 else { return }
         let content = UNMutableNotificationContent()
         content.title = "Fieldnote Reminder"
         content.body = reminder.title
@@ -48,6 +48,9 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard try await authorized(asking: false) else { return }
         let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
         let scheduled = Set(pending.map(\.identifier))
+        for reminder in reminders where reminder.completedAt != nil && scheduled.contains(reminder.notificationID) {
+            cancel(reminder)
+        }
         for reminder in reminders where reminder.dueAt > Date.now && !scheduled.contains(reminder.notificationID) {
             try Task.checkCancellation()
             try await schedule(reminder)
@@ -90,40 +93,86 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     @MainActor func add(title: String, dueAt: Date, libraryRoot: URL,
-                        calendarID: String? = nil, calendars: FieldnoteCalendars? = nil) async -> Bool {
-        guard loaded, !busy else { return false }
+                        calendarID: String? = nil, calendars: FieldnoteCalendars? = nil,
+                        event: CalendarEventReference? = nil) async -> FieldnoteReminder? {
+        guard loaded, !busy else { return nil }
+        if let event, let existing = reminders.first(where: { $0.calendarEvent == event }) {
+            message = "This event already has a Fieldnote reminder."
+            return existing
+        }
         let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty, dueAt > Date.now else {
             message = "Choose a time in the future."
-            return false
+            return nil
         }
         busy = true
         defer { busy = false }
-        var reminder = FieldnoteReminder(title: label, dueAt: dueAt)
-        let updated = sorted(reminders + [reminder])
+        var reminder = FieldnoteReminder(title: label, dueAt: dueAt, calendarEvent: event)
         do {
-            try ReminderStore(libraryRoot: libraryRoot).save(updated)
-            reminders = updated
+            try save(reminders + [reminder], libraryRoot: libraryRoot)
         } catch {
             message = "Fieldnote couldn’t save the reminder."
-            return false
+            return nil
         }
         var exportFailed = false
-        if let calendarID, let calendars {
+        if event == nil, let calendarID, let calendars {
             do {
-                let reference = try calendars.export(title: label, dueAt: dueAt, calendarID: calendarID)
-                let linked = FieldnoteReminder(title: label, dueAt: dueAt, id: reminder.id, calendarEvent: reference)
-                do {
-                    let linkedReminders = updated.map { $0.id == linked.id ? linked : $0 }
-                    try ReminderStore(libraryRoot: libraryRoot).save(linkedReminders)
-                    reminders = linkedReminders
-                    reminder = linked
-                } catch {
-                    calendars.discardNewEvent(reference)
-                    throw error
-                }
+                reminder = try export(reminder, to: calendarID, calendars: calendars, libraryRoot: libraryRoot)
             } catch { exportFailed = true }
         }
+        await scheduleAlert(reminder)
+        if exportFailed { message = "Reminder saved on this Mac. Fieldnote couldn’t upload it to the selected calendar." }
+        return reminder
+    }
+
+    @MainActor func upload(_ reminder: FieldnoteReminder, to calendarID: String,
+                           calendars: FieldnoteCalendars, libraryRoot: URL) {
+        guard loaded, !busy, let current = reminders.first(where: { $0.id == reminder.id }),
+              current.calendarEvent == nil, current.completedAt == nil, current.dueAt > Date.now else { return }
+        do {
+            _ = try export(current, to: calendarID, calendars: calendars, libraryRoot: libraryRoot)
+            message = "Reminder uploaded to Calendar."
+        } catch {
+            message = "Fieldnote couldn’t upload this reminder to the selected calendar."
+        }
+    }
+
+    @MainActor func toggleCompleted(_ reminder: FieldnoteReminder, libraryRoot: URL) async {
+        guard loaded, !busy, var current = reminders.first(where: { $0.id == reminder.id }) else { return }
+        busy = true
+        defer { busy = false }
+        current.completedAt = current.completedAt == nil ? Date.now : nil
+        do {
+            try replace(current, libraryRoot: libraryRoot)
+        } catch {
+            message = "Fieldnote couldn’t save this change."
+            return
+        }
+        if current.completedAt != nil {
+            ReminderNotifications.cancel(current)
+            message = "Reminder completed on this Mac."
+        } else if current.dueAt > Date.now {
+            await scheduleAlert(current)
+        } else {
+            message = "Reminder reopened. Its scheduled time has passed."
+        }
+    }
+
+    @MainActor private func export(_ reminder: FieldnoteReminder, to calendarID: String,
+                                   calendars: FieldnoteCalendars, libraryRoot: URL) throws -> FieldnoteReminder {
+        let reference = try calendars.export(title: reminder.title, dueAt: reminder.dueAt, calendarID: calendarID)
+        var linked = reminder
+        linked.calendarEvent = reference
+        do {
+            try replace(linked, libraryRoot: libraryRoot)
+            return linked
+        } catch {
+            calendars.discardNewEvent(reference)
+            throw error
+        }
+    }
+
+    @MainActor private func scheduleAlert(_ reminder: FieldnoteReminder) async {
         do {
             if try await ReminderNotifications.authorized(asking: true) {
                 try await ReminderNotifications.schedule(reminder)
@@ -136,8 +185,6 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         } catch {
             message = "Reminder saved. Fieldnote couldn’t schedule its notification."
         }
-        if exportFailed { message = "Reminder saved on this Mac. Fieldnote couldn’t sync it to the selected calendar." }
-        return true
     }
 
     @MainActor private func reconcile(calendars: FieldnoteCalendars, libraryRoot: URL) async throws {
@@ -145,15 +192,15 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         var changed: [FieldnoteReminder] = []
         let updated = reminders.map { reminder in
             guard let reference = reminder.calendarEvent, let event = calendars.resolve(reference) else { return reminder }
-            let current = FieldnoteReminder(title: event.title ?? reminder.title, dueAt: event.startDate,
-                                            id: reminder.id, calendarEvent: calendars.reference(for: event))
+            var current = reminder
+            current.title = event.title ?? reminder.title
+            current.dueAt = event.startDate
+            current.calendarEvent = calendars.reference(for: event)
             if current != reminder { changed.append(current) }
             return current
         }
         guard !changed.isEmpty else { return }
-        let sortedReminders = sorted(updated)
-        try ReminderStore(libraryRoot: libraryRoot).save(sortedReminders)
-        reminders = sortedReminders
+        try save(updated, libraryRoot: libraryRoot)
         changed.forEach(ReminderNotifications.cancel)
         let authorized = try await ReminderNotifications.authorized(asking: false)
         if authorized {
@@ -165,8 +212,7 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard loaded, !busy else { return }
         do {
             let updated = reminders.filter { $0.id != reminder.id }
-            try ReminderStore(libraryRoot: libraryRoot).save(updated)
-            reminders = updated
+            try save(updated, libraryRoot: libraryRoot)
             ReminderNotifications.cancel(reminder)
             message = "Reminder removed."
         } catch {
@@ -174,141 +220,17 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    private func replace(_ reminder: FieldnoteReminder, libraryRoot: URL) throws {
+        try save(reminders.map { $0.id == reminder.id ? reminder : $0 }, libraryRoot: libraryRoot)
+    }
+
+    private func save(_ reminders: [FieldnoteReminder], libraryRoot: URL) throws {
+        let updated = sorted(reminders)
+        try ReminderStore(libraryRoot: libraryRoot).save(updated)
+        self.reminders = updated
+    }
+
     private func sorted(_ items: [FieldnoteReminder]) -> [FieldnoteReminder] {
         items.sorted { $0.dueAt < $1.dueAt }
-    }
-}
-
-struct ReminderControls: View {
-    let libraryRoot: URL
-    let palette: Palette
-    let book: ReminderBook
-    let calendars: FieldnoteCalendars
-
-    private enum Schedule: String, CaseIterable, Identifiable {
-        case countdown = "Countdown", date = "Date and time"
-        var id: Self { self }
-    }
-
-    @ViewState private var schedule: Schedule = .countdown
-    @ViewState private var title = ""
-    @ViewState private var minutes = 15
-    @ViewState private var date = Date.now.addingTimeInterval(60 * 60)
-    @FocusState private var editingTitle: Bool
-    @ViewState private var calendarID = ""
-    @ViewState private var calendarChoices: [EKCalendar] = []
-    @ViewState private var allowed = false
-    @ViewState private var authorizing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("Reminder name", text: $title).focused($editingTitle)
-            Picker("When", selection: $schedule) {
-                ForEach(Schedule.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            switch schedule {
-            case .countdown:
-                Stepper(value: $minutes, in: 1...1440) {
-                    Text("In \(minutes.formatted()) min")
-                }
-                .accessibilityLabel("Countdown minutes")
-                .accessibilityValue(minutes.formatted())
-            case .date:
-                DatePicker("Remind me at", selection: $date, displayedComponents: [.date, .hourAndMinute])
-            }
-            if allowed {
-                Picker("Sync to calendar", selection: $calendarID) {
-                    Text("On This Mac Only").tag("")
-                    ForEach(calendarChoices, id: \.calendarIdentifier) { calendar in
-                        Text(calendars.label(calendar)).tag(calendar.calendarIdentifier)
-                    }
-                }
-                if calendarChoices.isEmpty {
-                    Text("Add a writable calendar in System Settings → Internet Accounts.")
-                        .font(.caption).foregroundStyle(palette.muted)
-                }
-            } else {
-                Button("Connect Calendar…") {
-                    Task {
-                        authorizing = true
-                        defer { authorizing = false }
-                        do {
-                            _ = try await calendars.requestAccess()
-                            refreshCalendarChoices()
-                            if !allowed { book.message = "Allow Fieldnote in System Settings → Privacy & Security → Calendars." }
-                        } catch { book.message = error.localizedDescription }
-                    }
-                }
-                .disabled(authorizing)
-            }
-            Button("Add Reminder") {
-                let dueAt = schedule == .countdown ? Date.now.addingTimeInterval(Double(minutes) * 60) : date
-                Task {
-                    if await book.add(title: title, dueAt: dueAt, libraryRoot: libraryRoot,
-                                      calendarID: calendarID.isEmpty ? nil : calendarID, calendars: calendars) {
-                        title = ""
-                        calendarID = ""
-                    }
-                }
-            }
-            .disabled(!book.loaded || book.busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if let message = book.message {
-                Text(message)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !book.reminders.isEmpty {
-                Divider()
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(book.reminders) { reminder in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(reminder.title).lineLimit(2)
-                                        Text(reminder.dueAt.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption)
-                                            .foregroundStyle(palette.muted)
-                                        if reminder.calendarEvent != nil {
-                                            Label("Linked to Calendar", systemImage: "calendar")
-                                                .font(.caption).foregroundStyle(palette.muted)
-                                        }
-                                    }
-                                    Spacer()
-                                    if reminder.dueAt > context.date {
-                                        Text(reminder.dueAt, style: .timer)
-                                            .monospacedDigit()
-                                    } else {
-                                        Text("Due").foregroundStyle(palette.muted)
-                                    }
-                                    Button(reminder.calendarEvent == nil ? "Remove" : "Remove Local Alert") {
-                                        book.remove(reminder, libraryRoot: libraryRoot)
-                                    }
-                                        .disabled(book.busy)
-                                        .accessibilityLabel("Remove \(reminder.title)")
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 190)
-                }
-            }
-        }
-        .task {
-            editingTitle = true
-            refreshCalendarChoices()
-            await book.load(libraryRoot: libraryRoot, calendars: calendars)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
-            refreshCalendarChoices()
-        }
-    }
-
-    private func refreshCalendarChoices() {
-        allowed = calendars.hasAccess
-        calendarChoices = calendars.writableCalendars()
-        if !calendarChoices.contains(where: { $0.calendarIdentifier == calendarID }) { calendarID = "" }
     }
 }

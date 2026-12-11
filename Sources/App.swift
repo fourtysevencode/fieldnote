@@ -40,7 +40,7 @@ enum MCPPanel {
 }
 
 enum WorkspaceSheet: String, Identifiable {
-    case shortcuts, settings, folder, tags, move, journal, reminders, calendarEvent
+    case shortcuts, settings, folder, tags, move, journal, reminders, insertReminder, reminderDetails, calendarEvent
     var id: Self { self }
 }
 
@@ -87,6 +87,8 @@ enum Confirmation: String, Identifiable {
     let onlineMCP = MCPOnlineSession()
     let cloudSync = CloudSync()
     let reminderBook = ReminderBook()
+    var reminderNoteID: UUID?
+    var openedReminderID: UUID?
     @ObservationIgnored @MainActor lazy var calendars = FieldnoteCalendars()
     var calendarReference: CalendarEventReference?
     let updater = AppUpdater()
@@ -701,6 +703,34 @@ enum Confirmation: String, Identifiable {
         sheet = .calendarEvent
     }
 
+    func showReminderPicker() {
+        guard let selected, !selected.trashed else { return }
+        reminderNoteID = selected.id
+        reminderBook.message = nil
+        sheet = .insertReminder
+    }
+
+    func showReminder(_ id: UUID) {
+        openedReminderID = id
+        reminderBook.message = nil
+        sheet = .reminderDetails
+    }
+
+    func insertReminder(_ reminder: FieldnoteReminder, into noteID: UUID) -> Bool {
+        guard let note = library.notes.first(where: { $0.id == noteID }), !note.trashed else { return false }
+        appendNoteLink(reminder.markdownLink, to: note)
+        return true
+    }
+
+    func appendNoteLink(_ link: String, to note: Note) {
+        library.change(note, immediate: true) {
+            if !$0.body.isEmpty, !$0.body.hasSuffix("\n\n") {
+                $0.body += $0.body.hasSuffix("\n") ? "\n" : "\n\n"
+            }
+            $0.body += link + "\n"
+        }
+    }
+
     func openLibraryLink(_ url: URL) {
         if let reference = CalendarEventReference(url: url) {
             calendarReference = reference
@@ -720,6 +750,7 @@ enum Confirmation: String, Identifiable {
         case "server":
             guard library.folder(id) != nil else { flash("Server is unavailable"); return }
             activate(.folder(id))
+        case "reminder": showReminder(id)
         default: break
         }
     }
@@ -991,7 +1022,10 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let journalMenu = submenu("Journal", in: file)
         command("Open Today’s Entry", "j", [.command, .option], in: journalMenu, enabled: libraryReady) { ws.openJournalEntry() }
         command("Open Entry by Date…", "", in: journalMenu, enabled: libraryReady) { ws.sheet = .journal }
-        command("Reminders…", "", in: file, enabled: libraryReady) { ws.sheet = .reminders }
+        command("Reminders…", "", in: file, enabled: libraryReady) {
+            ws.reminderBook.message = nil
+            ws.sheet = .reminders
+        }
         file.addItem(.separator())
         command("Server Settings…", "r", [.command, .option], in: file, enabled: { ws.folderContext != nil }) {
             ws.presentFolder(editing: ws.folderContext)
@@ -1049,6 +1083,7 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             let flags: NSEvent.ModifierFlags = item.modifiers.contains(.shift) ? [.command, .shift] : .command
             command(item.rawValue, String(item.key.character), flags, in: format, enabled: canEdit) { ws.format(item) }
         }
+        command("Insert Reminder…", "b", [.command, .shift], in: format, enabled: canEdit) { ws.showReminderPicker() }
 
         command("Focus Servers", "1", in: view) { ws.focus(.sidebar) }
         command("Focus Channel List", "2", in: view) { ws.focus(.list) }

@@ -47,8 +47,11 @@ struct WorkspaceDialog: View {
                 }
             case .tags: input("Tags", hint: "Separate tags with commas. Search for them with #.")
             case .reminders:
-                ReminderControls(libraryRoot: workspace.library.root, palette: palette, book: workspace.reminderBook,
-                                 calendars: workspace.calendars)
+                ReminderControls(workspace: workspace, palette: palette)
+            case .insertReminder:
+                ReminderControls(workspace: workspace, palette: palette, noteID: workspace.reminderNoteID)
+            case .reminderDetails:
+                ReminderDetails(workspace: workspace, palette: palette, id: workspace.openedReminderID)
             case .calendarEvent:
                 CalendarEventPicker(workspace: workspace, palette: palette, reference: workspace.calendarReference)
             case .journal: DatePicker("Entry date", selection: $journalDate, displayedComponents: .date)
@@ -64,8 +67,9 @@ struct WorkspaceDialog: View {
                 Spacer()
                 if mcpPanel != nil {
                     Button("Back to Settings") { workspace.mcpPanel = nil }.keyboardShortcut(.defaultAction)
-                } else if sheet == .shortcuts || sheet == .settings || sheet == .reminders || sheet == .calendarEvent {
-                    Button("Done") { dismiss() }.keyboardShortcut(sheet == .calendarEvent ? nil : .defaultAction)
+                } else if sheet == .shortcuts || sheet == .settings || sheet == .reminders || sheet == .calendarEvent
+                          || sheet == .insertReminder || sheet == .reminderDetails {
+                    Button("Done") { dismiss() }.keyboardShortcut(sheet == .shortcuts || sheet == .settings ? .defaultAction : nil)
                 } else {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button(sheet == .move ? "Move" : (sheet == .journal ? "Open Entry" : "Save")) { apply() }
@@ -112,6 +116,8 @@ struct WorkspaceDialog: View {
         case .move: "Move Channel"
         case .journal: "Open Journal Entry"
         case .reminders: "Reminders"
+        case .insertReminder: "Insert Reminder"
+        case .reminderDetails: "Reminder Details"
         case .calendarEvent: workspace.calendarReference == nil ? "Link Calendar Event" : "Calendar Event"
         }
     }
@@ -226,7 +232,7 @@ struct WorkspaceDialog: View {
                 shortcutGroup("Markdown", [
                     ("Bold / Italic", "⌘B / ⌘I"), ("Heading", "⇧⌘H"),
                     ("Insert link", "⌘L"), ("Checklist", "⇧⌘9"), ("Bulleted list", "⇧⌘8"),
-                    ("Insert table", "⇧⌘7"), ("Insert date & time", "⇧⌘;")
+                    ("Insert table", "⇧⌘7"), ("Insert date & time", "⇧⌘;"), ("Insert reminder", "⇧⌘B")
                 ])
             }
             VStack(alignment: .leading, spacing: 16) {

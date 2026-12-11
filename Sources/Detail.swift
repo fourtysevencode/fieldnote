@@ -122,6 +122,7 @@ struct NoteDetail: View {
                 Button("Edit Tags…") { workspace.sheet = .tags }
                 Button("Move Channel…") { workspace.sheet = .move }
                 Button("Duplicate Channel") { workspace.duplicate() }
+                Button("Insert Reminder…") { workspace.showReminderPicker() }
                 Button("Link Calendar Event…") { workspace.showCalendarPicker() }
                 Button("Attach Media…") { workspace.attachMediaPanel() }
                 Divider()
@@ -262,7 +263,8 @@ struct NoteDetail: View {
     }
 
     private var previewPane: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let heading = mode.usesTwoPanes && !note.title.isEmpty ? note.channelTitle : nil
+        return VStack(alignment: .leading, spacing: 8) {
             if mode.usesTwoPanes {
                 HStack {
                     Label(mode == .live ? "Editable live preview" : "Preview", systemImage: "eye")
@@ -298,12 +300,12 @@ struct NoteDetail: View {
                 .frame(minHeight: 72, idealHeight: 125, maxHeight: 160)
                 line
             }
-            ZStack(alignment: .topLeading) {
-                if !note.body.isEmpty || mode.usesTwoPanes {
+            Group {
+                if !note.body.isEmpty || heading != nil {
                     MarkdownPreview(text: note.body, size: workspace.fontSize, colors: palette.preview,
                                     allowTaskEditing: !note.trashed,
                                     focusRequest: workspace.focusRequest?.target == .reader ? workspace.focusRequest?.id : nil,
-                                    heading: mode.usesTwoPanes && !note.title.isEmpty ? note.channelTitle : nil,
+                                    heading: heading,
                                     onEditBlock: mode == .live ? editPreviewBlock : nil,
                                     attachmentRoot: workspace.library.root,
                                     onOpenAttachment: workspace.openAttachment,
@@ -312,8 +314,7 @@ struct NoteDetail: View {
                             workspace.library.change(note, immediate: true) { $0.body = content }
                         }
                     }
-                }
-                if note.body.isEmpty && liveEdit == nil {
+                } else if liveEdit == nil {
                     Text(note.trashed ? "This note is empty." :
                             (mode == .live ? "Choose Edit Markdown to start writing." : "Write something to see your preview."))
                         .font(.system(size: 13))
@@ -367,6 +368,12 @@ struct NoteDetail: View {
                 .help(format.rawValue)
                 .accessibilityLabel(format.rawValue)
             }
+            Button { workspace.showReminderPicker() } label: {
+                Image(systemName: "bell").font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(ChromeStyle(palette: palette))
+            .help("Insert Reminder…")
+            .accessibilityLabel("Insert Reminder")
         }
         .padding(1)
         .background(palette.list, in: RoundedRectangle(cornerRadius: 7))

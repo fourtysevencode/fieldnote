@@ -73,6 +73,10 @@ enum Markdown {
         .task-inline { position: static; vertical-align: -.11em; margin: 0 .13em; }
         a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
         a { color: var(--accent); text-underline-offset: .15em; }
+        a[href^="fieldnote://reminder/"] { padding: .12em .45em; border: 1px solid var(--accent);
+          border-radius: .45em; background: var(--tint); text-decoration: none; box-decoration-break: clone;
+          -webkit-box-decoration-break: clone; }
+        a[href^="fieldnote://reminder/"]:hover { text-decoration: underline; }
         blockquote { margin: 1.4em 0 1em; padding: .68em .94em; color: var(--muted);
                      background: var(--tint); border-left: 3px solid var(--accent); border-radius: 0 7px 7px 0; }
         blockquote > :last-child { margin-bottom: 0; }

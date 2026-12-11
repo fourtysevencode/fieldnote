@@ -6,6 +6,8 @@ struct CalendarEventPicker: View {
     let workspace: Workspace
     let palette: Palette
     let reference: CalendarEventReference?
+    var importingReminder = false
+    var onImport: ((EKEvent) -> Void)?
     @ViewState private var date = Date.now
     @ViewState private var search = ""
     @ViewState private var events: [EKEvent] = []
@@ -18,7 +20,8 @@ struct CalendarEventPicker: View {
     private var calendars: FieldnoteCalendars { workspace.calendars }
     private var matches: [EKEvent] {
         events.filter {
-            search.isEmpty || [eventTitle($0), calendars.label($0.calendar)].contains { $0.localizedCaseInsensitiveContains(search) }
+            (!importingReminder || $0.startDate > Date.now) &&
+                (search.isEmpty || [eventTitle($0), calendars.label($0.calendar)].contains { $0.localizedCaseInsensitiveContains(search) })
         }
     }
 
@@ -80,18 +83,19 @@ struct CalendarEventPicker: View {
                     }
                 }
                 .frame(height: 200)
-                Button("Insert Event Link") {
-                    guard let selected, let note = workspace.selected, !note.trashed,
-                          let text = calendars.reference(for: selected).markdown(title: eventTitle(selected)) else { return }
-                    workspace.library.change(note, immediate: true) {
-                        if !$0.body.isEmpty, !$0.body.hasSuffix("\n\n") {
-                            $0.body += $0.body.hasSuffix("\n") ? "\n" : "\n\n"
-                        }
-                        $0.body += text + "\n"
+                Button(importingReminder ? "Use Event as Reminder" : "Insert Event Link") {
+                    guard let selected else { return }
+                    if let onImport {
+                        onImport(selected)
+                        return
                     }
+                    guard let note = workspace.selected, !note.trashed,
+                          let text = calendars.reference(for: selected).markdown(title: eventTitle(selected)) else { return }
+                    workspace.appendNoteLink(text, to: note)
                     dismiss()
                 }
-                .disabled(selected == nil || !workspace.canEdit)
+                .disabled(selected == nil || (importingReminder
+                    ? !workspace.reminderBook.loaded || workspace.reminderBook.busy : !workspace.canEdit))
                 .keyboardShortcut(.defaultAction)
             }
             if let message { Text(message).foregroundStyle(palette.muted) }

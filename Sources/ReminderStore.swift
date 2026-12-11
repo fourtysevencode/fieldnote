@@ -2,15 +2,24 @@ import Foundation
 
 struct FieldnoteReminder: Codable, Identifiable, Sendable, Equatable {
     let id: UUID
-    let title: String
-    let dueAt: Date
-    let calendarEvent: CalendarEventReference?
+    var title: String
+    var dueAt: Date
+    var calendarEvent: CalendarEventReference?
+    var completedAt: Date?
 
     init(title: String, dueAt: Date, id: UUID = UUID(), calendarEvent: CalendarEventReference? = nil) {
         self.id = id
         self.title = title
         self.dueAt = dueAt
         self.calendarEvent = calendarEvent
+    }
+
+    var markdownLink: String {
+        let label = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+        return "[Reminder · \(label)](fieldnote://reminder/\(id.uuidString.lowercased()))"
     }
 }
 
