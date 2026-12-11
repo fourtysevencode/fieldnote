@@ -56,7 +56,7 @@ enum Markdown {
         h1, h2, h3, h4, h5, h6 { letter-spacing: -.02em; line-height: 1.22; margin: 1.35em 0 .55em; }
         h1, h2 { font-family: ui-serif, Georgia, serif; font-weight: 650; }
         h1 { font-size: 1.8em; } h2 { font-size: 1.46em; } h3 { font-size: 1.19em; }
-        .channel-title { font-size: 1.55em; margin-bottom: .85em; overflow-wrap: anywhere; }
+        .channel-title { font-size: 2em; margin-bottom: .65em; overflow-wrap: anywhere; }
         body > :first-child { margin-top: 0; }
         ul, ol { padding-left: 1.55em; margin: .55em 0 1.2em; }
         li { padding-left: .08em; margin-bottom: .36em; }
