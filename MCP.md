@@ -35,3 +35,5 @@ Ask the connected client to create a channel called `# MCP test` with one line o
 ## Local MCP
 
 On the same Mac, turn on **Local MCP** in Fieldnote Settings. Use **Add to an Agent** for a supported client or **Manual Setup** for a local stdio configuration. Keep Fieldnote open while working. The executable path should point to the installed app if you want client registration to survive updates.
+
+Use `fieldnote_delete_server` with the server ID and the revision returned by `fieldnote_list_servers`. Hosted MCP requires the library management grant. For any MCP connection, move the server’s channels out before deleting it, including channels in Trash.

@@ -64,9 +64,8 @@ const edit = changeChannel.extend({
   replace: z.string().optional(),
 });
 const createServer = z.strictObject({ name: singleLine, icon: optionalIcon });
-const editServer = z.strictObject({
-  server_id: recordID, expected_revision: expectedRevision, name: singleLine.optional(), icon: optionalIcon,
-});
+const changeServer = z.strictObject({ server_id: recordID, expected_revision: expectedRevision });
+const editServer = changeServer.extend({ name: singleLine.optional(), icon: optionalIcon });
 const management = "Requires active library management access.";
 const toolDefinitions: { name: string; schema: z.ZodType; description: string; write?: boolean; destructive?: boolean }[] = [
   { name: "fieldnote_list_channels", schema: list, description: "List the shared Markdown channels. Including Trash requires active library management access." },
@@ -79,6 +78,8 @@ const toolDefinitions: { name: string; schema: z.ZodType; description: string; w
     description: "Read the channel first and use its latest expected_revision. Edit Markdown with read and write access. Managing a channel’s title, server, tags, or pin requires library management access." },
   { name: "fieldnote_update_server", schema: editServer, write: true, destructive: true,
     description: "Rename a server or change its icon. Use the expected_revision from fieldnote_list_servers. " + management },
+  { name: "fieldnote_delete_server", schema: changeServer, write: true, destructive: true,
+    description: "Delete an empty server using its latest revision. Move its channels, including those in Trash, first. " + management },
   { name: "fieldnote_trash_channel", schema: changeChannel, write: true, destructive: true,
     description: "Move a channel to recoverable Trash using its latest revision. " + management },
   { name: "fieldnote_restore_channel", schema: changeChannel, write: true,
@@ -175,7 +176,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
     if (result.status === "conflict") {
       return toolError(`This ${input.kind} changed. Read its latest revision before editing.`);
     }
-    return toolResult({ [input.kind]: { id: input.id, revision: String(result.change.revision) } });
+    return toolResult({ [input.kind]: { id: input.id, revision: String(result.change.revision), ...(input.deleted && { deleted: true }) } });
   }
 
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
@@ -242,6 +243,15 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
           kind: "server", id: server_id.toLowerCase(), baseRevision: Number(expected_revision),
           fields: { ...(name !== undefined && { name }), ...(icon !== undefined && { icon }) },
         });
+      }
+      case "fieldnote_delete_server": {
+        if (!canManage()) return managementError();
+        const parsed = changeServer.safeParse(params.arguments);
+        if (!parsed.success) return toolError("Invalid server deletion parameters.");
+        const id = parsed.data.server_id.toLowerCase();
+        const channels = await store.list("channel", 1, "", { folderID: id });
+        if (channels.length) return toolError("Move the server’s channels, including any in Trash, before deleting it.");
+        return commit({ kind: "server", id, baseRevision: Number(parsed.data.expected_revision), deleted: true });
       }
       case "fieldnote_trash_channel":
       case "fieldnote_restore_channel": {

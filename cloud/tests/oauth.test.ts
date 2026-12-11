@@ -233,7 +233,7 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   }
   const available = await discoveredTools();
   assert.deepEqual(available.map(tool => tool.name).sort(), [
-    "fieldnote_create_channel", "fieldnote_create_server", "fieldnote_list_channels", "fieldnote_list_servers",
+    "fieldnote_create_channel", "fieldnote_create_server", "fieldnote_delete_server", "fieldnote_list_channels", "fieldnote_list_servers",
     "fieldnote_read_channel", "fieldnote_restore_channel", "fieldnote_search_channels", "fieldnote_trash_channel",
     "fieldnote_update_channel", "fieldnote_update_server",
   ]);
@@ -284,6 +284,8 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   const newServer = { name: "Outdoors", icon: "leaf.fill" };
   assert.match((await invoke("fieldnote_create_channel", newChannel)).content[0].text, /no current library management permission/);
   assert.match((await invoke("fieldnote_create_server", newServer)).content[0].text, /no current library management permission/);
+  assert.match((await invoke("fieldnote_delete_server", { server_id: randomUUID(), expected_revision: "1" }))
+    .content[0].text, /no current library management permission/);
   assert.match((await invoke("fieldnote_update_channel", { channel_id: newlySynced, expected_revision: "2", pinned: true }))
     .content[0].text, /no current library management permission/);
   assert.equal((await updateAccess(session, frontend, {
@@ -319,6 +321,8 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   });
   assert.equal(staleServer.isError, true);
   assert.equal((await notes.get("server", opened.id))?.value?.name, "Outside");
+  assert.match((await invoke("fieldnote_delete_server", { server_id: opened.id, expected_revision: "2" }))
+    .content[0].text, /Move the server’s channels/);
   const moved = await invoke("fieldnote_update_channel", {
     channel_id: created.id, expected_revision: created.revision, server_id: "", pinned: true, tags: ["Ready"],
   });
@@ -327,6 +331,13 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   assert.equal(movedRecord?.folderID, null);
   assert.equal(movedRecord?.pinned, true);
   assert.deepEqual(movedRecord?.tags, ["Ready"]);
+  const staleDeletion = await invoke("fieldnote_delete_server", { server_id: opened.id, expected_revision: "1" });
+  assert.equal(staleDeletion.isError, true);
+  const deleted = await invoke("fieldnote_delete_server", { server_id: opened.id, expected_revision: "2" });
+  assert.equal(deleted.isError, undefined);
+  assert.match(deleted.content[0].text, /"deleted":true/);
+  assert.equal((await notes.get("server", opened.id))?.value, null);
+  assert.equal((await notes.get("channel", created.id))?.value?.body, newChannel.markdown);
   const trashing = await invoke("fieldnote_trash_channel", { channel_id: created.id, expected_revision: "2" });
   assert.equal(trashing.structuredContent?.channel?.revision, "3");
   assert.doesNotMatch((await invoke("fieldnote_list_channels")).content[0].text, /Coastal-notes/);

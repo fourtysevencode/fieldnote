@@ -86,7 +86,11 @@ function writeTarget(mutation: SyncMutation, destination: "?6" | "?7" | "?9"): s
       AND payload IS NOT NULL
       ${mutation.kind === "channel" ? `AND json_extract(payload, '$.trashed') = ${trashState}` : ""}
   )`;
-  return `${record} AND (${destination} IS NULL OR EXISTS (
+  const emptyServer = mutation.deleted ? ` AND NOT EXISTS (
+    SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = 'channel' AND payload IS NOT NULL
+      AND json_extract(payload, '$.folderID') = ?4
+  )` : "";
+  return `${record}${emptyServer} AND (${destination} IS NULL OR EXISTS (
     SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = 'server' AND id = ${destination} AND payload IS NOT NULL
   ))`;
 }
@@ -190,7 +194,8 @@ export class NoteStore {
     try {
       const mutation = parseMutation(input);
       const { mutationId, kind, id, baseRevision } = mutation;
-      if (guard && (mutation.deleted || (baseRevision === 0 && mutation.fields?.trashed === true))) {
+      if (guard && ((mutation.deleted && (kind !== "server" || baseRevision === 0)) ||
+                    (baseRevision === 0 && mutation.fields?.trashed === true))) {
         throw new SyncError("This change is outside the MCP edit permission.");
       }
       const management = kind === "server" || baseRevision === 0 ||
