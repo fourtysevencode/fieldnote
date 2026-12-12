@@ -5,6 +5,7 @@ export interface Env {
   FRONTEND_ORIGIN: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  GOOGLE_CALENDAR_KEY?: string;
   NATIVE_BOOTSTRAP_TOKEN?: string;
 }
 

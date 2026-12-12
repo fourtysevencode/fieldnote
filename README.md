@@ -43,7 +43,9 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 
 ## Calendars and event links
 
-Connect Google Calendar, iCloud, Outlook or Microsoft Exchange, or another CalDAV provider in [Apple Calendar on your Mac](https://support.apple.com/guide/calendar/add-or-delete-calendar-accounts-icl4308d6701/mac). Teams meetings appear through their Outlook or Exchange calendar. Fieldnote asks for Calendar access when you choose to connect it, and every new reminder starts with **On This Mac Only**.
+To connect Google Calendar directly, open **Settings → Account and Sync…**. Sign in to Fieldnote, then select **Connect Google Calendar…** and approve the requested Google Calendar permissions. You can choose Google Calendar in **From Calendar** or select a writable Google calendar when uploading a reminder. Enabling Cloud Sync for notes is optional.
+
+You can also use calendars already set up in [Apple Calendar on your Mac](https://support.apple.com/guide/calendar/add-or-delete-calendar-accounts-icl4308d6701/mac), including iCloud, Outlook or Microsoft Exchange, and CalDAV. Teams meetings appear through their Outlook or Exchange calendar. Every new reminder starts with **On This Mac Only**.
 
 - Select a writable calendar during creation or choose **Upload to Calendar** in the details of an upcoming local reminder. macOS syncs the resulting event to the provider. **From Calendar** links a reminder to the original event and sets the Mac alert for its start time. Fieldnote follows title and start time changes while it is running or when you reopen it.
 - Reminder alerts and completion are stored on this Mac. Markdown notes retain their reminder links when synced or exported. Marking a reminder complete or removing it leaves the calendar event in place.

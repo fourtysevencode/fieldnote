@@ -116,16 +116,7 @@ final class CloudWebAuthentication: NSObject, ASWebAuthenticationPresentationCon
         ]
         guard let url = parts?.url else { throw CloudSyncError.configuration }
 
-        defer { session = nil }
-        let returnedURL: URL = try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callback.scheme) { returnedURL, error in
-                if let returnedURL { continuation.resume(returning: returnedURL) }
-                else { continuation.resume(throwing: error ?? CloudSyncError.authorization) }
-            }
-            session.presentationContextProvider = self
-            self.session = session
-            if !session.start() { continuation.resume(throwing: CloudSyncError.authorization) }
-        }
+        let returnedURL = try await open(url, callbackScheme: callback.scheme)
         try Task.checkCancellation()
         guard let redirect = URLComponents(url: returnedURL, resolvingAgainstBaseURL: false),
               redirect.scheme == callback.scheme, redirect.host == callback.host,
@@ -140,6 +131,19 @@ final class CloudWebAuthentication: NSObject, ASWebAuthenticationPresentationCon
             "grant_type": "authorization_code", "code": code, "code_verifier": verifier,
             "redirect_uri": callback.absoluteString
         ])
+    }
+
+    func open(_ url: URL, callbackScheme: String?) async throws -> URL {
+        defer { session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { returnedURL, error in
+                if let returnedURL { continuation.resume(returning: returnedURL) }
+                else { continuation.resume(throwing: error ?? CloudSyncError.authorization) }
+            }
+            session.presentationContextProvider = self
+            self.session = session
+            if !session.start() { continuation.resume(throwing: CloudSyncError.authorization) }
+        }
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -174,7 +178,7 @@ final class CloudWebAuthentication: NSObject, ASWebAuthenticationPresentationCon
         return request
     }
 
-    private static func random() throws -> String {
+    static func random() throws -> String {
         var data = Data(count: 32)
         let status = data.withUnsafeMutableBytes { bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)

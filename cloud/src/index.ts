@@ -6,6 +6,7 @@ import type { TokenProps } from "./authorization.ts";
 import { dashboard } from "./dashboard.ts";
 import { grantDuration, hostedMCPResources, mcpScope, mcpWriteScope, nativeRedirect, noStore, publicOrigin, syncScope } from "./environment.ts";
 import type { Env } from "./environment.ts";
+import { finishCalendarConnection, handleGoogleCalendar } from "./google-calendar.ts";
 import { handleMCP } from "./mcp.ts";
 import { NoteStore } from "./store.ts";
 import { handleSync } from "./sync.ts";
@@ -62,6 +63,9 @@ export default {
         return Response.json({ ok: true }, { headers: noStore });
       }
       if (url.pathname.startsWith("/account/")) return await dashboard(request, env, store);
+      if (url.pathname === "/oauth/google/callback" && url.searchParams.get("state")?.startsWith("calendar.")) {
+        return await finishCalendarConnection(request, env, store);
+      }
       if (["/authorize", "/authorize/share", "/oauth/google/callback"].includes(url.pathname)) {
         return await authorize(request, env, auth.getOAuthApi(env), store);
       }
@@ -132,6 +136,9 @@ export default {
               if (!context.auth.scope.includes(syncScope)) return insufficientScope(context.auth, [syncScope]);
               const accountId = context.props.accountId;
               if (accountId !== context.auth.userId) return notFound();
+              if (new URL(req.url).pathname.startsWith("/api/v1/google-calendar/")) {
+                return handleGoogleCalendar(req, env, store, accountId);
+              }
               if (new URL(req.url).pathname === "/api/v1/account" && req.method === "GET") {
                 const account = await store.account(accountId);
                 if (!account) return notFound();

@@ -31,6 +31,11 @@ struct CloudAccountSettings: View {
                     }
                 }
                 .disabled(sync.busy)
+                Divider()
+                Text("Google Calendar").fontWeight(.semibold)
+                Text("Connect directly to browse events and add reminders to a calendar you choose.")
+                    .font(.caption).foregroundStyle(palette.muted)
+                GoogleCalendarConnection(workspace: workspace, palette: palette, showDisconnect: true)
             } else {
                 Text("Sign in to sync your library across Macs. Fieldnote keeps a local copy for offline use.")
                     .foregroundStyle(palette.muted)

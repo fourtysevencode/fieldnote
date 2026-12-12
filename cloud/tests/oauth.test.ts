@@ -35,6 +35,7 @@ before(async () => {
     bindings: {
       WORKER_ORIGIN: origin, FRONTEND_ORIGIN: frontend, GOOGLE_CLIENT_ID: "test-google-client",
       GOOGLE_CLIENT_SECRET: "test-google-secret", NATIVE_BOOTSTRAP_TOKEN: bootstrapToken,
+      GOOGLE_CALENDAR_KEY: "8".repeat(64),
     },
   }));
   env = {
@@ -194,6 +195,48 @@ test("native account and sync work with a PKCE token and reject it at MCP", asyn
   }) });
   assert.equal(revoked.status, 200);
   assert.equal((await call("/api/v1/account", { headers })).status, 401);
+});
+
+test("direct Calendar consent is opt-in, native-account scoped and single use", async () => {
+  const user = await store.upsertAccount("calendar-test", "calendar@example.test", "Calendar test");
+  const other = await store.upsertAccount("calendar-other-test", null, "Other account");
+  assert.ok(user && other);
+  const provision = await call("/internal/native-client", {
+    method: "POST", headers: { Authorization: `Bearer ${env.NATIVE_BOOTSTRAP_TOKEN}` },
+  });
+  assert.equal(provision.status, 200);
+  const { clientId } = await provision.json<{ clientId: string }>();
+  const token = await issueToken(user.id, clientId, nativeRedirect, syncScope, `${origin}/api/v1`);
+  const second = await issueToken(other.id, clientId, nativeRedirect, syncScope, `${origin}/api/v1`);
+  const path = "/api/v1/google-calendar/";
+  const headers = { Authorization: `Bearer ${token.access_token}` };
+  assert.equal((await call(path + "status")).status, 401);
+  assert.deepEqual(await (await call(path + "status", { headers })).json(), { connected: false });
+  assert.equal((await call(path + "calendars", { headers })).status, 403);
+  assert.equal((await call(path + "connect?state=no", { method: "POST", headers })).status, 400);
+  const clientState = randomToken();
+  const start = await call(path + `connect?state=${clientState}`, { method: "POST", headers });
+  assert.equal(start.status, 200);
+  const approval = new URL((await start.json<{ url: string }>()).url);
+  assert.equal(approval.origin, "https://accounts.google.com");
+  assert.equal(approval.searchParams.get("access_type"), "offline");
+  assert.equal(approval.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(approval.searchParams.get("login_hint"), user.email);
+  assert.deepEqual(approval.searchParams.get("scope")?.split(" "), [
+    "openid", "https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events",
+  ]);
+  const denial = `/oauth/google/callback?error=access_denied&state=${approval.searchParams.get("state")}`;
+  const redirect = await call(denial);
+  assert.equal(redirect.status, 303);
+  assert.equal(redirect.headers.get("Location"), `fieldnote:/calendar/connected?state=${clientState}&result=denied`);
+  assert.equal((await call(denial)).status, 400);
+  await env.DB.prepare("INSERT INTO google_calendar_connections VALUES (?, ?)").bind(user.id, "test-placeholder").run();
+  const signedIn = await call(path + "status", { headers });
+  assert.deepEqual(await signedIn.json(), { connected: true });
+  const separate = await call(path + "status", { headers: { Authorization: `Bearer ${second.access_token}` } });
+  assert.deepEqual(await separate.json(), { connected: false });
+  assert.deepEqual(await (await call(path + "disconnect", { method: "POST", headers })).json(), { connected: false });
+  assert.deepEqual(await (await call(path + "status", { headers })).json(), { connected: false });
 });
 
 test("hosted MCP keeps tool discovery stable while scope, write access, and revocation take effect", async () => {

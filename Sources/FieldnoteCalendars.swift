@@ -36,7 +36,7 @@ import SwiftUI
     }
 
     func resolve(_ reference: CalendarEventReference) -> EKEvent? {
-        guard hasAccess else { return nil }
+        guard reference.googleCalendarID == nil, hasAccess else { return nil }
         if let direct = store.event(withIdentifier: reference.identifier) {
             if !direct.hasRecurrenceRules || direct.startDate == reference.start { return direct }
         }

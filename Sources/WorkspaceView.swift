@@ -175,6 +175,11 @@ struct WorkspaceView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropping, perform: acceptDrop)
+        .task(id: workspace.cloudSync.account?.id) {
+            if !FieldnoteLocation.isTestBuild {
+                await workspace.reminderBook.refreshGoogle(workspace.googleCalendar, libraryRoot: workspace.library.root)
+            }
+        }
         .sheet(item: $workspace.sheet) { sheet in
             WorkspaceDialog(workspace: workspace, palette: palette, sheet: sheet)
         }

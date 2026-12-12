@@ -69,6 +69,7 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var loaded = false
     private(set) var busy = false
     var message: String?
+    @ObservationIgnored private var googleRefresh = Date.distantPast
 
     @MainActor func load(libraryRoot: URL, calendars: FieldnoteCalendars? = nil) async {
         guard !busy else { return }
@@ -94,9 +95,12 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     @MainActor func add(title: String, dueAt: Date, libraryRoot: URL,
                         calendarID: String? = nil, calendars: FieldnoteCalendars? = nil,
-                        event: CalendarEventReference? = nil) async -> FieldnoteReminder? {
+                        google: GoogleCalendarClient? = nil, event: CalendarEventReference? = nil) async -> FieldnoteReminder? {
         guard loaded, !busy else { return nil }
-        if let event, let existing = reminders.first(where: { $0.calendarEvent == event }) {
+        if let event, let existing = reminders.first(where: {
+            $0.calendarEvent == event || (event.googleCalendarID != nil && $0.calendarEvent?.googleCalendarID == event.googleCalendarID
+                && $0.calendarEvent?.identifier == event.identifier)
+        }) {
             message = "This event already has a Fieldnote reminder."
             return existing
         }
@@ -117,7 +121,7 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         var exportFailed = false
         if event == nil, let calendarID, let calendars {
             do {
-                reminder = try export(reminder, to: calendarID, calendars: calendars, libraryRoot: libraryRoot)
+                reminder = try await export(reminder, to: calendarID, calendars: calendars, google: google, libraryRoot: libraryRoot)
             } catch { exportFailed = true }
         }
         await scheduleAlert(reminder)
@@ -126,14 +130,16 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     @MainActor func upload(_ reminder: FieldnoteReminder, to calendarID: String,
-                           calendars: FieldnoteCalendars, libraryRoot: URL) {
+                           calendars: FieldnoteCalendars, google: GoogleCalendarClient, libraryRoot: URL) async {
         guard loaded, !busy, let current = reminders.first(where: { $0.id == reminder.id }),
               current.calendarEvent == nil, current.completedAt == nil, current.dueAt > Date.now else { return }
+        busy = true
+        defer { busy = false }
         do {
-            _ = try export(current, to: calendarID, calendars: calendars, libraryRoot: libraryRoot)
+            _ = try await export(current, to: calendarID, calendars: calendars, google: google, libraryRoot: libraryRoot)
             message = "Reminder uploaded to Calendar."
         } catch {
-            message = "Fieldnote couldn’t upload this reminder to the selected calendar."
+            message = error.localizedDescription
         }
     }
 
@@ -159,7 +165,15 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     @MainActor private func export(_ reminder: FieldnoteReminder, to calendarID: String,
-                                   calendars: FieldnoteCalendars, libraryRoot: URL) throws -> FieldnoteReminder {
+                                   calendars: FieldnoteCalendars, google: GoogleCalendarClient?,
+                                   libraryRoot: URL) async throws -> FieldnoteReminder {
+        if calendarID.hasPrefix(GoogleCalendarClient.destinationPrefix) {
+            guard let google else { throw CloudSyncError.authorization }
+            var linked = reminder
+            linked.calendarEvent = try await google.create(reminder, in: String(calendarID.dropFirst(GoogleCalendarClient.destinationPrefix.count)))
+            try replace(linked, libraryRoot: libraryRoot)
+            return linked
+        }
         let reference = try calendars.export(title: reminder.title, dueAt: reminder.dueAt, calendarID: calendarID)
         var linked = reminder
         linked.calendarEvent = reference
@@ -205,6 +219,35 @@ final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {
         let authorized = try await ReminderNotifications.authorized(asking: false)
         if authorized {
             for reminder in changed { try await ReminderNotifications.schedule(reminder) }
+        }
+    }
+
+    @MainActor func refreshGoogle(_ google: GoogleCalendarClient, libraryRoot: URL) async {
+        guard loaded, !busy, google.signedIn, Date.now.timeIntervalSince(googleRefresh) >= 60 else { return }
+        let linked = reminders.filter { $0.calendarEvent?.googleCalendarID != nil && $0.completedAt == nil && $0.dueAt > Date.now }
+        guard !linked.isEmpty else { return }
+        googleRefresh = .now
+        if !google.connected { await google.refresh() }
+        guard google.connected else { return }
+        for reminder in linked {
+            guard !Task.isCancelled, google.connected else { return }
+            guard let reference = reminder.calendarEvent, let calendar = reference.googleCalendarID,
+                  let event = try? await google.event(reference), let updated = event.reference(in: calendar),
+                  !busy, reminders.contains(reminder) else { continue }
+            var changed = reminder
+            changed.title = event.title
+            changed.dueAt = updated.start
+            changed.calendarEvent = updated
+            guard changed != reminder else { continue }
+            do {
+                busy = true
+                defer { busy = false }
+                try replace(changed, libraryRoot: libraryRoot)
+                ReminderNotifications.cancel(changed)
+                if try await ReminderNotifications.authorized(asking: false) {
+                    try await ReminderNotifications.schedule(changed)
+                }
+            } catch { message = "Fieldnote couldn’t refresh an alert linked to Google Calendar." }
         }
     }
 

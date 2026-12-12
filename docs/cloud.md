@@ -20,6 +20,8 @@ Use `https://fieldnote.ronakbuilds.tech/mcp` for new hosted MCP connections. Ver
 
 The public macOS OAuth client ID for this Worker is `XPXKQkJoxeCwLzC8`. Use it with the Worker origin in **Settings → Account and Sync…** or pass it to the release build as `FIELDNOTE_OAUTH_CLIENT_ID`.
 
+To offer direct Google Calendar connections, enable the Google Calendar API in the same Google Cloud project as the Worker’s OAuth client, and configure the OAuth consent screen for `calendar.calendarlist.readonly` and `calendar.events`. Add a separate Worker secret `GOOGLE_CALENDAR_KEY`, a random 32-byte key encoded as 64 hexadecimal characters. Preserve the key across deployments so the Worker can decrypt existing grants. The extension uses the existing Worker callback. Calendar grants are optional, tied to the signed-in Fieldnote account, and stored encrypted in D1. Disconnecting deletes the stored grant. Users can also revoke Google’s consent through their Google account.
+
 1. Use the existing **fieldnote** Vercel project. If setting up another project, import the repository with the **Root Directory** set to `web`. The Vite build, account functions, and branded MCP rewrite are configured in [web/vercel.json](../web/vercel.json). Deploy the Worker first, then set the Production environment variable `FIELDNOTE_WORKER_ORIGIN` to its HTTPS origin and redeploy the frontend.
 2. Install the Worker dependencies, then create the production D1 database and KV namespace.
 

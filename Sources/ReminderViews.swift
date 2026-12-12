@@ -31,9 +31,7 @@ struct ReminderControls: View {
                     else { insert(reminder, message: book.message) }
                 }
             case .calendar:
-                CalendarEventPicker(workspace: workspace, palette: palette, reference: nil, importingReminder: true) { event in
-                    let reference = workspace.calendars.reference(for: event)
-                    let title = event.title ?? "Calendar Event"
+                CalendarEventPicker(workspace: workspace, palette: palette, reference: nil, importingReminder: true) { title, reference in
                     Task {
                         if let reminder = await book.add(title: title, dueAt: reference.start, libraryRoot: root, event: reference) {
                             if noteID == nil { source = .saved }
@@ -125,14 +123,14 @@ private struct NewReminderForm: View {
             case .date:
                 DatePicker("Remind me at", selection: $date, displayedComponents: [.date, .hourAndMinute])
             }
-            CalendarDestinationPicker(calendars: workspace.calendars, palette: palette, calendarID: $calendarID)
+            CalendarDestinationPicker(workspace: workspace, palette: palette, calendarID: $calendarID)
             Button(inserting ? "Create and Insert" : "Add Reminder") {
                 let dueAt = schedule == .countdown ? Date.now.addingTimeInterval(Double(minutes) * 60) : date
                 let book = workspace.reminderBook
                 Task {
                     if let reminder = await book.add(title: title, dueAt: dueAt, libraryRoot: workspace.library.root,
                                                      calendarID: calendarID.isEmpty ? nil : calendarID,
-                                                     calendars: workspace.calendars) {
+                                                     calendars: workspace.calendars, google: workspace.googleCalendar) {
                         onSaved(reminder)
                     }
                 }
@@ -168,10 +166,13 @@ struct ReminderDetails: View {
                 if reminder.calendarEvent != nil {
                     Label("Linked to Calendar", systemImage: "calendar").foregroundStyle(palette.muted)
                 } else if reminder.completedAt == nil, reminder.dueAt > Date.now {
-                    CalendarDestinationPicker(calendars: workspace.calendars, palette: palette, calendarID: $calendarID)
+                    CalendarDestinationPicker(workspace: workspace, palette: palette, calendarID: $calendarID)
                     if !calendarID.isEmpty {
                         Button("Upload to Calendar") {
-                            book.upload(reminder, to: calendarID, calendars: workspace.calendars, libraryRoot: root)
+                            Task {
+                                await book.upload(reminder, to: calendarID, calendars: workspace.calendars,
+                                                  google: workspace.googleCalendar, libraryRoot: root)
+                            }
                         }
                     }
                 }
@@ -235,28 +236,32 @@ private struct ReminderMessage: View {
 }
 
 private struct CalendarDestinationPicker: View {
-    let calendars: FieldnoteCalendars
+    let workspace: Workspace
     let palette: Palette
     @Binding var calendarID: String
     @ViewState private var calendarChoices: [EKCalendar] = []
+    @ViewState private var googleChoices: [GoogleCalendar] = []
+    @ViewState private var googleMessage: String?
     @ViewState private var allowed = false
     @ViewState private var authorizing = false
     @ViewState private var message: String?
 
+    private var calendars: FieldnoteCalendars { workspace.calendars }
+    private var google: GoogleCalendarClient { workspace.googleCalendar }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if allowed {
-                Picker("Sync to calendar", selection: $calendarID) {
-                    Text("On This Mac Only").tag("")
-                    ForEach(calendarChoices, id: \.calendarIdentifier) { calendar in
-                        Text(calendars.label(calendar)).tag(calendar.calendarIdentifier)
-                    }
+            Picker("Sync to calendar", selection: $calendarID) {
+                Text("On This Mac Only").tag("")
+                ForEach(calendarChoices, id: \.calendarIdentifier) { calendar in
+                    Text(calendars.label(calendar)).tag(calendar.calendarIdentifier)
                 }
-                if calendarChoices.isEmpty {
-                    ReminderMessage(text: "Add a writable calendar in System Settings → Internet Accounts.", palette: palette)
+                ForEach(googleChoices) { calendar in
+                    Text("\(calendar.title) · Google").tag(GoogleCalendarClient.destinationPrefix + calendar.id)
                 }
-            } else {
-                Button("Connect Calendar…") {
+            }
+            if !allowed {
+                Button("Connect macOS Calendar…") {
                     Task {
                         authorizing = true
                         defer { authorizing = false }
@@ -269,15 +274,35 @@ private struct CalendarDestinationPicker: View {
                 }
                 .disabled(authorizing)
             }
+            if google.signedIn {
+                GoogleCalendarConnection(workspace: workspace, palette: palette)
+            } else {
+                Button("Connect Google Calendar…") { workspace.showSettings(.cloudAccount) }
+            }
             ReminderMessage(text: message, palette: palette)
+            ReminderMessage(text: googleMessage, palette: palette)
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in refresh() }
+        .task(id: google.connected) {
+            googleMessage = nil
+            do {
+                googleChoices = google.connected ? try await google.calendars().filter(\.writable) : []
+                validateChoice()
+            } catch {
+                if !Task.isCancelled { googleMessage = error.localizedDescription }
+            }
+        }
     }
 
     private func refresh() {
         allowed = calendars.hasAccess
         calendarChoices = calendars.writableCalendars()
-        if !calendarChoices.contains(where: { $0.calendarIdentifier == calendarID }) { calendarID = "" }
+        validateChoice()
+    }
+
+    private func validateChoice() {
+        if !calendarChoices.contains(where: { $0.calendarIdentifier == calendarID }),
+           !googleChoices.contains(where: { GoogleCalendarClient.destinationPrefix + $0.id == calendarID }) { calendarID = "" }
     }
 }

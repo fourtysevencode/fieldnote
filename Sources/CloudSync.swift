@@ -15,6 +15,7 @@ import Observation
     @ObservationIgnored private var journal: CloudJournal?
     @ObservationIgnored private var stateURL: URL?
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var tokenRefresh: Task<CloudTokens, Error>?
     @ObservationIgnored private var failures = 0
     @ObservationIgnored private var active = true
     @ObservationIgnored private var syncRequested = false
@@ -478,7 +479,12 @@ import Observation
         guard let configuration, account != nil, let credentials else { throw CloudSyncError.authorization }
         if !credentials.access_token.isEmpty, expiresAt > Date() { return credentials.access_token }
         guard let refresh = credentials.refresh_token else { throw CloudSyncError.authorization }
-        let fetched = try await CloudWebAuthentication.refresh(refresh, configuration: configuration)
+        if let tokenRefresh { return try await tokenRefresh.value.access_token }
+        let operation = Task { try await CloudWebAuthentication.refresh(refresh, configuration: configuration) }
+        tokenRefresh = operation
+        defer { tokenRefresh = nil }
+        let fetched = try await operation.value
+        guard self.credentials?.refresh_token == refresh, account != nil else { throw CloudSyncError.authorization }
         let updated = CloudTokens(access_token: fetched.access_token, refresh_token: fetched.refresh_token ?? refresh,
                                   expires_in: fetched.expires_in)
         updateCredentials(updated)
@@ -487,6 +493,19 @@ import Observation
             needsKeychainAccess = true
         }
         return updated.access_token
+    }
+
+    @MainActor func googleCalendar<Response: Decodable & Sendable>(_ action: String, library: Library,
+                                                                  parameters: [URLQueryItem] = [], body: Data? = nil) async throws -> Response {
+        guard let configuration, let account else { throw CloudSyncError.authorization }
+        let token = try await accessToken(library)
+        guard self.account == account, self.configuration == configuration else { throw CloudSyncError.authorization }
+        var url = URLComponents(url: configuration.endpoint("api/v1/google-calendar/" + action), resolvingAgainstBaseURL: false)
+        if !parameters.isEmpty { url?.queryItems = parameters }
+        guard let endpoint = url?.url else { throw CloudSyncError.configuration }
+        let result: Response = try await CloudHTTP.api(endpoint, token: token, body: body)
+        guard self.account == account, self.configuration == configuration else { throw CloudSyncError.authorization }
+        return result
     }
 
     private func updateCredentials(_ tokens: CloudTokens) {

@@ -90,6 +90,7 @@ enum Confirmation: String, Identifiable {
     var reminderNoteID: UUID?
     var openedReminderID: UUID?
     @ObservationIgnored @MainActor lazy var calendars = FieldnoteCalendars()
+    @ObservationIgnored @MainActor lazy var googleCalendar = GoogleCalendarClient(cloud: cloudSync, library: library)
     var calendarReference: CalendarEventReference?
     let updater = AppUpdater()
     @ObservationIgnored var updatePreferenceChanged: ((Bool) -> Void)?
@@ -932,9 +933,11 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
     private func refreshCalendarReminders() {
         Task { @MainActor [weak self] in
-            guard let self, !FieldnoteLocation.isTestBuild, workspace.library.isReady,
-                  workspace.calendars.hasAccess else { return }
-            await workspace.reminderBook.load(libraryRoot: workspace.library.root, calendars: workspace.calendars)
+            guard let self, !FieldnoteLocation.isTestBuild, workspace.library.isReady else { return }
+            if workspace.calendars.hasAccess {
+                await workspace.reminderBook.load(libraryRoot: workspace.library.root, calendars: workspace.calendars)
+            }
+            await workspace.reminderBook.refreshGoogle(workspace.googleCalendar, libraryRoot: workspace.library.root)
         }
     }
 

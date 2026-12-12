@@ -11,6 +11,10 @@ import Foundation
         let link = try require(event.markdown(title: "Team [kickoff]"))
         precondition(link.hasPrefix("[Team \\[kickoff\\]"))
         precondition(link.contains(url.absoluteString))
+        let google = CalendarEventReference(identifier: "recurring-event_123", externalIdentifier: nil, start: event.start,
+                                            googleCalendarID: "group+test@group.calendar.google.com")
+        let googleURL = try require(google.url)
+        precondition(CalendarEventReference(url: googleURL) == google)
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
