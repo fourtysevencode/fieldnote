@@ -5,13 +5,14 @@ import Observation
     private(set) var account: CloudAccount?
     private(set) var linkedConfiguration: CloudConfiguration?
     private(set) var busy = false
-    private(set) var needsKeychainAccess = false
+    private(set) var restoringSession = false
+    private(set) var sessionNeedsSaving = false
     private(set) var message: String?
 
     @ObservationIgnored private var configuration: CloudConfiguration?
     @ObservationIgnored private var credentials: CloudTokens?
     @ObservationIgnored private var expiresAt = Date.distantPast
-    @ObservationIgnored private var unsavedRefreshToken: String?
+    @ObservationIgnored private var localSession: CloudSession?
     @ObservationIgnored private var journal: CloudJournal?
     @ObservationIgnored private var stateURL: URL?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -52,61 +53,108 @@ import Observation
         let url = library.root.appendingPathComponent(CloudJournal.filename)
         stateURL = url
         do {
-            journal = try JSONDecoder().decode(CloudJournal.self, from: Data(contentsOf: url))
-            guard let journal else { return }
-            // Revalidate disk URLs before using the saved account session.
-            let configuration = try CloudConfiguration(origin: journal.configuration.origin.absoluteString,
-                                                       clientID: journal.configuration.clientID)
-            linkedConfiguration = configuration
-            self.configuration = configuration
-            // Access to a legacy login keychain can display a system modal even
-            // with noninteractive query options. Open the library first and
-            // let the user choose how to resume sync from account settings.
-            needsKeychainAccess = true
-            message = "Local notes are ready. Resume Cloud Sync or sign in to sync again."
+            let stored = try JSONDecoder().decode(CloudJournal.self, from: Data(contentsOf: url))
+            let validated = try validatedConfiguration(stored.configuration)
+            journal = stored
+            linkedConfiguration = validated
+            configuration = validated
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return
+            // A user can sign in for Calendar without syncing their notes.
         } catch {
-            cannotLink = journal == nil
-            message = cannotLink ? "Fieldnote could not read its sync journal. Your local library is still available."
-                : error.localizedDescription
-        }
-    }
-
-    @MainActor private func resumeStoredSession(library: Library) throws {
-        guard let journal, let configuration else { return }
-        guard let refresh = try CloudKeychain.read(account: journal.account, configuration: configuration,
-                                                   library: library.root) else {
-            needsKeychainAccess = false
-            message = "Sign in to resume syncing this library."
+            cannotLink = true
+            message = "Fieldnote could not read its sync journal. Your local library is still available."
             return
         }
-        credentials = CloudTokens(access_token: "", refresh_token: refresh, expires_in: nil)
-        account = journal.account
-        needsKeychainAccess = false
-        message = nil
-        schedule(library, after: .zero)
+        restoringSession = true
+        Task { @MainActor [weak self, weak library] in
+            guard let self, let library else { return }
+            await restoreSession(library: library)
+        }
     }
 
-    @MainActor func resumeKeychainAccess(library: Library) {
-        guard !busy, needsKeychainAccess else { return }
+    @MainActor private func restoreSession(library: Library) async {
+        defer { restoringSession = false }
         do {
-            if let refresh = unsavedRefreshToken, let account, let configuration {
-                try CloudKeychain.store(refresh, account: account, configuration: configuration, library: library.root)
-                unsavedRefreshToken = nil
-                needsKeychainAccess = false
-                message = nil
-                syncNow(library: library)
+            if let saved = try CloudSessionState.read(library: library.root) {
+                guard let session = saved.session else { return }
+                let configuration = try validatedConfiguration(session.configuration)
+                if let journal, journal.account.id != session.account.id || journal.configuration != configuration {
+                    throw CloudSyncError.accountMismatch
+                }
+                guard let refresh = try await CloudKeychain.read(session, library: library.root) else {
+                    throw CloudSyncError.authorization
+                }
+                localSession = session
+                restoreCredentials(refresh, account: session.account, configuration: configuration)
+            } else if let journal, let configuration,
+                      let refresh = try await CloudKeychain.readLegacy(account: journal.account, configuration: configuration,
+                                                                       library: library.root) {
+                restoreCredentials(refresh, account: journal.account, configuration: configuration)
+                await persistSession(library: library)
             } else {
-                try resumeStoredSession(library: library)
+                return
+            }
+            if journal != nil {
+                schedule(library, after: .zero)
+            } else {
+                // Check a restored Calendar-only session without requiring note sync.
+                do { _ = try await accessToken(library) }
+                catch CloudSyncError.authorization {
+                    account = nil
+                    credentials = nil
+                    message = "Your Fieldnote session expired. Sign in again."
+                } catch { /* Retain the existing account while offline. */ }
             }
         } catch {
-            message = error.localizedDescription
+            message = "Fieldnote couldn’t restore the saved session. Sign in again to continue."
         }
     }
 
+    private func validatedConfiguration(_ configuration: CloudConfiguration) throws -> CloudConfiguration {
+        try CloudConfiguration(origin: configuration.origin.absoluteString, clientID: configuration.clientID)
+    }
+
+    private func restoreCredentials(_ refresh: String, account: CloudAccount, configuration: CloudConfiguration) {
+        self.configuration = configuration
+        self.account = account
+        updateCredentials(CloudTokens(access_token: "", refresh_token: refresh, expires_in: nil))
+        message = nil
+    }
+
+    @MainActor func saveCurrentSession(library: Library) async {
+        guard !busy, !restoringSession, tokenRefresh == nil else { return }
+        busy = true
+        defer { busy = false }
+        await persistSession(library: library)
+    }
+
+    @MainActor private func persistSession(library: Library) async {
+        guard let refresh = credentials?.refresh_token, let account, let configuration else { return }
+        let session = localSession ?? CloudSession(id: UUID(), account: account, configuration: configuration)
+        do {
+            try await CloudKeychain.store(refresh, for: session, library: library.root)
+            guard self.account == account, credentials?.refresh_token == refresh else { return }
+            if localSession == nil {
+                do {
+                    try CloudSessionState(session: session).save(library: library.root)
+                } catch {
+                    try? await CloudKeychain.remove(session, library: library.root)
+                    throw error
+                }
+            }
+            localSession = session
+            sessionNeedsSaving = false
+            if message == Self.unsavedSessionMessage { message = nil }
+        } catch {
+            sessionNeedsSaving = true
+            message = Self.unsavedSessionMessage
+        }
+    }
+
+    private static let unsavedSessionMessage = "Fieldnote couldn’t save this sign-in to Keychain. You’re signed in for this session."
+
     @MainActor func signIn(origin: String, clientID: String, library: Library) async {
-        guard !busy, !cannotLink else { return }
+        guard !busy, !restoringSession, !cannotLink else { return }
         busy = true
         message = nil
         defer { busy = false }
@@ -127,9 +175,9 @@ import Observation
             }
             self.configuration = configuration
             self.account = account
-            needsKeychainAccess = journal != nil
-            unsavedRefreshToken = journal == nil ? nil : refresh
+            localSession = nil
             updateCredentials(credentials)
+            await persistSession(library: library)
             if journal != nil { schedule(library, after: .zero) }
         } catch {
             message = error.localizedDescription
@@ -137,13 +185,10 @@ import Observation
     }
 
     @MainActor func enable(library: Library) {
-        guard journal == nil, !cannotLink, let account, let configuration,
-              let refresh = credentials?.refresh_token else { return }
+        guard journal == nil, !cannotLink, let account, let configuration, credentials != nil else { return }
         do {
             try save(CloudJournal(account: account, configuration: configuration))
             linkedConfiguration = configuration
-            unsavedRefreshToken = refresh
-            needsKeychainAccess = true
             schedule(library, after: .zero)
         } catch {
             message = error.localizedDescription
@@ -151,23 +196,25 @@ import Observation
     }
 
     @MainActor func signOut(library: Library) async {
-        guard !busy, let account, let configuration else { return }
-        work?.cancel()
-        work = nil
+        guard !busy, !restoringSession, tokenRefresh == nil, let configuration, account != nil else { return }
         busy = true
         defer { busy = false }
         do {
-            try CloudKeychain.remove(account: account, configuration: configuration, library: library.root)
+            try CloudSessionState(session: nil).save(library: library.root)
         } catch {
-            message = error.localizedDescription
+            message = "Fieldnote couldn’t save the signed-out state."
             return
         }
+        work?.cancel()
+        work = nil
         let refresh = credentials?.refresh_token
+        let session = localSession
         credentials = nil
-        unsavedRefreshToken = nil
-        needsKeychainAccess = false
-        self.account = nil
+        localSession = nil
+        sessionNeedsSaving = false
+        account = nil
         message = "Signed out. This Mac keeps its local library."
+        if let session { try? await CloudKeychain.remove(session, library: library.root) }
         if let refresh {
             do { try await CloudWebAuthentication.revoke(refresh, configuration: configuration) }
             catch { message = "Signed out on this Mac. Fieldnote could not revoke the server session." }
@@ -285,6 +332,7 @@ import Observation
                 message = "Refreshing the Fieldnote session…"
             } else {
                 account = nil
+                credentials = nil
                 message = CloudSyncError.authorization.localizedDescription
             }
         } catch {
@@ -489,8 +537,7 @@ import Observation
                                   expires_in: fetched.expires_in)
         updateCredentials(updated)
         if let replacement = fetched.refresh_token, replacement != refresh {
-            unsavedRefreshToken = replacement
-            needsKeychainAccess = true
+            await persistSession(library: library)
         }
         return updated.access_token
     }

@@ -4,7 +4,7 @@ import CryptoKit
 import Foundation
 import Security
 
-struct CloudConfiguration: Codable, Equatable {
+struct CloudConfiguration: Codable, Equatable, Sendable {
     let origin: URL
     let clientID: String
 
@@ -33,7 +33,7 @@ struct CloudConfiguration: Codable, Equatable {
     }
 }
 
-struct CloudAccount: Codable, Equatable {
+struct CloudAccount: Codable, Equatable, Sendable {
     let id: String
     let label: String
 }
@@ -190,46 +190,5 @@ final class CloudWebAuthentication: NSObject, ASWebAuthenticationPresentationCon
     private static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-}
-
-enum CloudKeychain {
-    static func read(account: CloudAccount, configuration: CloudConfiguration, library: URL) throws -> String? {
-        var query = lookup(account: account, configuration: configuration, library: library)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
-            throw CloudSyncError.authorization
-        }
-        return token
-    }
-
-    static func store(_ token: String, account: CloudAccount, configuration: CloudConfiguration, library: URL) throws {
-        var query = lookup(account: account, configuration: configuration, library: library)
-        let data = Data(token.utf8)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            query[kSecValueData as String] = data
-            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw CloudSyncError.authorization }
-        } else if status != errSecSuccess {
-            throw CloudSyncError.authorization
-        }
-    }
-
-    static func remove(account: CloudAccount, configuration: CloudConfiguration, library: URL) throws {
-        let query = lookup(account: account, configuration: configuration, library: library)
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw CloudSyncError.authorization }
-    }
-
-    private static func lookup(account: CloudAccount, configuration: CloudConfiguration, library: URL) -> [String: Any] {
-        let service = (Bundle.main.bundleIdentifier ?? "local.fieldnote.markdown") + ".cloud"
-        let key = "\(configuration.origin.absoluteString)|\(configuration.clientID)|\(account.id)|\(library.path)"
-        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                kSecAttrAccount as String: key]
     }
 }

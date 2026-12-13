@@ -37,28 +37,23 @@ struct CloudAccountSettings: View {
                     .font(.caption).foregroundStyle(palette.muted)
                 GoogleCalendarConnection(workspace: workspace, palette: palette, showDisconnect: true)
             } else {
-                Text("Sign in to sync your library across Macs. Fieldnote keeps a local copy for offline use.")
+                Text("Sign in for Google Calendar or Cloud Sync. Your notes stay on this Mac until you enable Cloud Sync.")
                     .foregroundStyle(palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("Fieldnote server URL", text: $origin, prompt: Text("https://"))
-                    .disabled(sync.linkedConfiguration != nil || sync.busy)
+                    .disabled(sync.linkedConfiguration != nil || sync.busy || sync.restoringSession)
                 TextField("Mac OAuth client ID", text: $clientID)
-                    .disabled(sync.linkedConfiguration != nil || sync.busy)
+                    .disabled(sync.linkedConfiguration != nil || sync.busy || sync.restoringSession)
                 Button("Sign In…") {
                     Task { await sync.signIn(origin: origin, clientID: clientID, library: workspace.library) }
                 }
-                .disabled(sync.busy || origin.isEmpty || clientID.isEmpty)
+                .disabled(sync.busy || sync.restoringSession || origin.isEmpty || clientID.isEmpty)
             }
-            if sync.needsKeychainAccess {
-                if sync.account != nil {
-                    Text("Allow Keychain access to keep this Cloud Sync session after quitting.")
-                        .foregroundStyle(palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+            if sync.sessionNeedsSaving, sync.account != nil {
+                Button("Retry Saving Sign-In") {
+                    Task { await sync.saveCurrentSession(library: workspace.library) }
                 }
-                Button(sync.account == nil ? "Resume Cloud Sync…" : "Save Sync Session…") {
-                    sync.resumeKeychainAccess(library: workspace.library)
-                }
-                    .disabled(sync.busy)
+                .disabled(sync.busy || sync.restoringSession)
             }
             if let configuration = sync.linkedConfiguration {
                 Divider()
@@ -79,8 +74,9 @@ struct CloudAccountSettings: View {
                 }
                 if copied { Text("MCP URL copied.").foregroundStyle(palette.muted) }
             }
-            if sync.busy {
-                ProgressView().controlSize(.small).accessibilityLabel("Working")
+            if sync.busy || sync.restoringSession {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel(sync.restoringSession ? "Restoring sign-in" : "Working")
             }
             if let message = sync.message {
                 Text(message).foregroundStyle(palette.muted)

@@ -39,7 +39,7 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 - Use **File → Journal** to open today’s daily channel or choose a date. Journal entries are regular channels in the Journal server.
 - Use **Copy Channel Link** or **Copy Server Link**, then paste the Markdown link into another Fieldnote note. Open the link from the preview. Choose **Channel Color** from a channel’s context menu to color its icon on this Mac.
 - In **Format**, insert a Markdown table with **⇧⌘7** or the current date and time with **⇧⌘;**. In Live View, double-click a rendered block or focus it and press Return to edit it.
-- Fieldnote opens local notes without accessing the login Keychain. In **Settings → Account and Sync**, use **Sign In…** to start a sync session, or **Resume Cloud Sync…** to use a saved session. **Save Sync Session…** stores the current session in Keychain on request.
+- In **Settings → Account and Sync**, use **Sign In…** to save your Fieldnote session in Keychain, even for Calendar only. Fieldnote opens local notes first and restores the session silently. If macOS can’t read an older Keychain item, sign in once to save a new session.
 
 ## Calendars and event links
 
