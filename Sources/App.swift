@@ -36,7 +36,7 @@ enum MCPState {
 }
 
 enum MCPPanel {
-    case manual, online, cloudAccount
+    case manual, online, cloudAccount, integrations
 }
 
 enum WorkspaceSheet: String, Identifiable {
@@ -60,11 +60,15 @@ enum Confirmation: String, Identifiable {
     }
     var selectedID: UUID? {
         didSet {
-            if oldValue != selectedID { newEmptyNoteID = nil }
+            if oldValue != selectedID {
+                newEmptyNoteID = nil
+                writingSince = .now
+                if let date = selected?.journalDay.flatMap(JournalDay.date) { journalDate = date }
+            }
             persistSettings()
         }
     }
-    @ObservationIgnored private var newEmptyNoteID: UUID?
+    @ObservationIgnored var newEmptyNoteID: UUID?
     var searchPresented = false
     @ObservationIgnored private var searchReturnFocus: WorkspaceFocus = .list
     var searchSelection: UUID?
@@ -111,7 +115,14 @@ enum Confirmation: String, Identifiable {
     private(set) var mcpMessage: String?
 
     private(set) var channelColors: [UUID: ChannelColor] = [:]
-    private var journalServerID: UUID?
+    var journalServerID: UUID?
+    var journalDate = Date.now
+    var journalFilter: UUID?
+    var journalProjects: [JournalProject] = [] { didSet { persistSettings() } }
+    var backHistory: [WorkspaceLocation] = []
+    var forwardHistory: [WorkspaceLocation] = []
+    var providerPicker = false
+    var writingSince = Date.now
 
     var fontSize = 15 {
         didSet { persistSettings() }
@@ -169,7 +180,21 @@ enum Confirmation: String, Identifiable {
         let settings = savedSettings ?? Self.previousSettings()
         restoreAppearance(from: settings)
         channelColors = settings.channelColors ?? [:]
-        journalServerID = settings.journalServerID
+        journalProjects = settings.journalProjects ?? []
+        journalServerID = settings.journalServerID.flatMap(library.folder)?.id
+            ?? library.notes.first(where: { $0.journalDay != nil && $0.folderID != nil })?.folderID
+        if settings.journalProjects == nil, let id = settings.journalServerID {
+            // Legacy daily channels were ordinary notes with existing sync and MCP access.
+            for note in library.notes where note.folderID == id && note.journalDay == nil && JournalDay.date(note.title) != nil {
+                library.change(note) {
+                    $0.journalDay = note.title
+                    $0.journalZone = TimeZone.current.identifier
+                    $0.journalShared = true
+                    $0.journalMCP = true
+                }
+            }
+            library.flush()
+        }
         fontSize = min(22, max(12, settings.fontSize ?? 15))
         sort = settings.sort.flatMap(NoteSort.init(rawValue:)) ?? .edited
         mode = settings.mode.flatMap(EditorMode.init(rawValue:)) ?? .preview
@@ -177,6 +202,7 @@ enum Confirmation: String, Identifiable {
         mcpEnabled = settings.mcpEnabled ?? false
         automaticallyChecksForUpdates = settings.automaticallyChecksForUpdates ?? true
         selectedID = visibleNotes.first { $0.id == settings.lastNote }?.id ?? visibleNotes.first?.id
+        if let id = journalServerID, selected?.folderID == id { scope = .folder(id) }
         restoringSettings = false
         persistSettings()
         if let appVersion, let savedSettings {
@@ -228,7 +254,7 @@ enum Confirmation: String, Identifiable {
                                               automaticallyChecksForUpdates: automaticallyChecksForUpdates,
                                               lastLaunchedVersion: appVersion,
                                               channelColors: channelColors.isEmpty ? nil : channelColors,
-                                              journalServerID: journalServerID))
+                                              journalServerID: journalServerID, journalProjects: journalProjects))
     }
 
     func restoreWindowFrame(_ window: NSWindow) {
@@ -386,6 +412,9 @@ enum Confirmation: String, Identifiable {
     }
 
     func activate(_ destination: LibraryScope) {
+        if let id = journalServerID, destination == .folder(id) { openJournalEntry(); return }
+        let before = location
+        defer { remember(before) }
         library.flush()
         query = ""
         scope = destination
@@ -393,7 +422,13 @@ enum Confirmation: String, Identifiable {
         if !visible.contains(where: { $0.id == selectedID }) { selectedID = visible.first?.id }
     }
 
-    func open(_ note: Note, focusEditing: Bool = false) {
+    func open(_ note: Note, focusEditing: Bool = false, recording: Bool = true) {
+        let before = location
+        defer { if recording { remember(before) } }
+        if let day = note.journalDay.flatMap(JournalDay.date) {
+            journalDate = day
+            if let filter = journalFilter, filter != (note.journalProject ?? JournalProject.personalID) { journalFilter = nil }
+        }
         guard selectedID != note.id else {
             if focusEditing && !note.trashed { focus(.editor) }
             return
@@ -406,6 +441,7 @@ enum Confirmation: String, Identifiable {
     }
 
     func newNote() {
+        if inJournal { newJournalEntry(); return }
         guard library.isReady else { return }
         searchPresented = false
         let tags: [String]
@@ -505,14 +541,16 @@ enum Confirmation: String, Identifiable {
         }
         guard let result else { return }
         dismissSearch(restoreFocus: false)
-        if !visibleNotes.contains(where: { $0.id == result.id }) {
+        let before = location
+        defer { remember(before) }
+        if !visibleNotes.contains(where: { $0.id == result.id }) || result.journalDay != nil {
             scope = result.trashed ? .trash : (result.folderID.flatMap(library.folder).map { .folder($0.id) } ?? .all)
         }
-        enter(result)
+        enter(result, recording: false)
     }
 
-    private func enter(_ note: Note) {
-        open(note)
+    private func enter(_ note: Note, recording: Bool = true) {
+        open(note, recording: recording)
         if !note.trashed && mode != .preview { focus(.editor) }
         else if !note.body.isEmpty { focus(.reader) }
         else { focus(.list) }
@@ -561,7 +599,9 @@ enum Confirmation: String, Identifiable {
         guard let source = selected, !source.trashed else { return }
         query = ""
         let duplicate = library.create(title: source.displayTitle + " copy", body: source.body,
-                                       folder: source.folderID, tags: source.tags, pinned: scope == .pinned)
+                                       folder: source.folderID, tags: source.tags, pinned: scope == .pinned,
+                                       journalDay: source.journalDay, journalZone: source.journalZone,
+                                       journalProject: source.journalProject)
         open(duplicate)
         flash("Channel duplicated")
     }
@@ -661,16 +701,15 @@ enum Confirmation: String, Identifiable {
         let namedJournal = library.folders.first { $0.name.caseInsensitiveCompare("Journal") == .orderedSame }
         guard let folder = journalServerID.flatMap(library.folder) ?? namedJournal
                 ?? library.saveFolder(named: "Journal", existing: nil, icon: "book.closed.fill") else { return }
+        let before = location
         journalServerID = folder.id
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.calendar = Calendar(identifier: .gregorian)
-        format.dateFormat = "yyyy-MM-dd"
-        let title = format.string(from: date)
-        let existing = library.notes.first { !$0.trashed && $0.folderID == folder.id && $0.title == title }
-        let entry = existing ?? library.create(title: title, folder: folder.id)
-        activate(.folder(folder.id))
-        open(entry)
+        scope = .folder(folder.id)
+        query = ""
+        journalFilter = nil
+        selectJournalDay(date, recording: false)
+        if selected == nil { newJournalEntry(recording: false) }
+        else { focus(.editor) }
+        remember(before)
         persistSettings()
     }
 
@@ -746,8 +785,10 @@ enum Confirmation: String, Identifiable {
                 flash("Channel is unavailable")
                 return
             }
-            activate(note.folderID.flatMap(library.folder).map { .folder($0.id) } ?? .all)
-            open(note)
+            let before = location
+            scope = note.folderID.flatMap(library.folder).map { .folder($0.id) } ?? .all
+            open(note, recording: false)
+            remember(before)
         case "server":
             guard library.folder(id) != nil else { flash("Server is unavailable"); return }
             activate(.folder(id))
@@ -1024,6 +1065,8 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         command("New Server…", "n", [.command, .shift], in: file, enabled: libraryReady) { ws.presentFolder() }
         let journalMenu = submenu("Journal", in: file)
         command("Open Today’s Entry", "j", [.command, .option], in: journalMenu, enabled: libraryReady) { ws.openJournalEntry() }
+        command("Insert Music or Activity…", "i", [.command, .option], in: journalMenu,
+                enabled: { ws.canEdit && ws.selected?.journalDay != nil }) { ws.providerPicker = true }
         command("Open Entry by Date…", "", in: journalMenu, enabled: libraryReady) { ws.sheet = .journal }
         command("Reminders…", "", in: file, enabled: libraryReady) {
             ws.reminderBook.message = nil
@@ -1088,6 +1131,9 @@ final class FieldnoteApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         }
         command("Insert Reminder…", "b", [.command, .shift], in: format, enabled: canEdit) { ws.showReminderPicker() }
 
+        command("Back", "[", in: view, enabled: { !ws.backHistory.isEmpty }) { ws.navigate(back: true) }
+        command("Forward", "]", in: view, enabled: { !ws.forwardHistory.isEmpty }) { ws.navigate(back: false) }
+        view.addItem(.separator())
         command("Focus Servers", "1", in: view) { ws.focus(.sidebar) }
         command("Focus Channel List", "2", in: view) { ws.focus(.list) }
         command("Focus Editor", "3", in: view, enabled: canEdit) { ws.focus(.editor) }

@@ -97,16 +97,21 @@ struct WorkspaceView: View {
                     divider
                 }
                 if workspace.library.isReady && !workspace.focusMode {
-                    NoteList(workspace: workspace, palette: palette, hasFocus: keyboardPane == .list)
-                        .frame(width: 265)
-                        .focusable()
-                        .focusEffectDisabled()
-                        .focused($keyboardPane, equals: .list)
-                        .onKeyPress(.upArrow) { workspace.cycleNotes(-1); return .handled }
-                        .onKeyPress(.downArrow) { workspace.cycleNotes(1); return .handled }
-                        .onKeyPress(.return) { workspace.openHighlighted(); return .handled }
-                        .onKeyPress(.rightArrow) { workspace.focus(.editor); return .handled }
-                        .transition(.opacity)
+                    if workspace.inJournal {
+                        JournalSidebar(workspace: workspace, palette: palette, keyboardPane: $keyboardPane)
+                            .frame(width: 265)
+                    } else {
+                        NoteList(workspace: workspace, palette: palette, hasFocus: keyboardPane == .list)
+                            .frame(width: 265)
+                            .focusable()
+                            .focusEffectDisabled()
+                            .focused($keyboardPane, equals: .list)
+                            .onKeyPress(.upArrow) { workspace.cycleNotes(-1); return .handled }
+                            .onKeyPress(.downArrow) { workspace.cycleNotes(1); return .handled }
+                            .onKeyPress(.return) { workspace.openHighlighted(); return .handled }
+                            .onKeyPress(.rightArrow) { workspace.focus(.editor); return .handled }
+                            .transition(.opacity)
+                    }
                     divider
                 }
                 if !workspace.library.isReady {
@@ -114,6 +119,16 @@ struct WorkspaceView: View {
                 } else if let note = workspace.selected {
                     NoteDetail(workspace: workspace, note: note, palette: palette)
                         .id(note.id)
+                } else if workspace.inJournal {
+                    VStack(alignment: .leading, spacing: 21) {
+                        Text(workspace.journalDate.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
+                            .font(.system(size: 32, weight: .semibold, design: .serif))
+                        Button("Start writing…") { workspace.newJournalEntry() }
+                            .font(.system(size: CGFloat(workspace.fontSize), design: .monospaced))
+                            .buttonStyle(.plain).foregroundStyle(palette.soft).help("New Entry (⌘N)")
+                    }
+                    .padding(45).frame(maxWidth: 802, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity)
                 } else {
                     emptyDetail
                 }
@@ -207,12 +222,18 @@ struct WorkspaceView: View {
     private var toolbar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                Text("Fieldnote")
-                    .font(.system(size: 16, weight: .semibold, design: .serif))
-                    .tracking(-0.2)
-                    .fixedSize()
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+                ForEach([true, false], id: \.self) { back in
+                    let unavailable = back ? workspace.backHistory.isEmpty : workspace.forwardHistory.isEmpty
+                    Button { workspace.navigate(back: back) } label: {
+                        Image(systemName: back ? "chevron.left" : "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .buttonStyle(ChromeStyle(palette: palette))
+                    .disabled(unavailable)
+                    .opacity(unavailable ? 0.35 : 1)
+                    .accessibilityLabel(back ? "Back" : "Forward")
+                    .help(back ? "Back (⌘[)" : "Forward (⌘])")
+                }
                 Button {
                     if workspace.focusMode { workspace.focusMode = false; workspace.sidebarVisible = true }
                     else { workspace.sidebarVisible.toggle() }
@@ -293,11 +314,11 @@ struct WorkspaceView: View {
             .accessibilityLabel("Keyboard shortcuts")
 
             Button { workspace.newNote() } label: {
-                Label("New Channel", systemImage: "plus")
+                Label(workspace.inJournal ? "New Entry" : "New Channel", systemImage: "plus")
                     .font(.system(size: 12.5, weight: .semibold))
             }
             .buttonStyle(ChromeStyle(palette: palette, prominent: true))
-            .help("New Channel (⌘N)")
+            .help(workspace.inJournal ? "New Entry (⌘N)" : "New Channel (⌘N)")
             .disabled(!workspace.library.isReady)
         }
         .padding(.trailing, 16)
@@ -348,7 +369,7 @@ struct WorkspaceView: View {
             Text(workspace.scope == .trash ? "Trash is empty" : "No channel selected")
                 .font(.system(size: 23, weight: .semibold, design: .serif))
             if workspace.scope != .trash {
-                Button { workspace.newNote() } label: { Label("New Channel", systemImage: "plus") }
+                Button { workspace.newNote() } label: { Label(workspace.inJournal ? "New Entry" : "New Channel", systemImage: "plus") }
                     .buttonStyle(ChromeStyle(palette: palette, prominent: true))
                     .padding(.top, 3)
             }

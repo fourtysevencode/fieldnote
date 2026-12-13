@@ -12,11 +12,19 @@ For library management, use `fieldnote_list_servers` to get server IDs, icons, a
 
 Hosted MCP checks current permissions on each request. If ChatGPT still shows the old read-only tool list, check that its server URL matches the hosted MCP URL in the Fieldnote dashboard. Open Fieldnote in ChatGPT’s plugin settings, select **Refresh tools**, and start a new chat. Once ChatGPT discovers the edit tool, later Fieldnote permission changes take effect without another refresh. [ChatGPT Plugins](https://chatgpt.com/plugins) · [OpenAI’s refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
 
+## Journal permissions
+
+New entries created in Fieldnote stay on this Mac until you choose to sync them. Give an entry MCP access separately, even for Local MCP or an app with access to all channels. The connection's existing channel selection and read/write permissions still apply. Hosted clients only see changes after sync completes. Previously shared daily channels retain their access when migrated.
+
+Use `journal_date` in `YYYY-MM-DD` format with `fieldnote_list_channels` or `fieldnote_search_channels` to filter by day. Read and edit an approved entry with the usual channel tools and revision checks.
+
+To allow clients to create entries, open Journal first, then enable journal creation in **Settings → Integrations**. Pass the Journal `server_id`, `title`, `journal_date`, and optional `markdown` to `fieldnote_create_channel`. Hosted clients also need library management permission. An entry created through MCP is MCP-enabled. Entries created through Local or Online MCP stay local until synced. Entries created through Hosted MCP start in the cloud. Turning off creation leaves existing entries' permissions unchanged.
+
 ## Online MCP
 
 1. Open **Fieldnote → Settings → Online MCP** and choose an access level.
    - **Read Only** is the default. Select the channels the client can list, search, and read.
-   - **Full Access** covers the entire Fieldnote library, including Trash and newly created channels. The client can read, search, create, edit, move, tag, pin, trash, and restore channels. It can list, create, rename, and change icons for Fieldnote servers. Removing a channel through MCP moves it to Trash.
+   - **Full Access** covers ordinary channels including Trash and newly created channels, plus MCP-enabled journal entries. The client can read, search, create, edit, move, tag, pin, trash, and restore channels. It can list, create, rename, and change icons for Fieldnote servers. Removing a channel through MCP moves it to Trash.
 2. Choose **Temporary Cloudflare Link** or **Your HTTPS Proxy**. The temporary link requires [cloudflared](https://developers.cloudflare.com/tunnel/downloads/). The proxy option uses an HTTPS endpoint you control.
 3. Click **Start Online MCP**. For Full Access, confirm with **Start Full Access**.
 4. In your client, add a remote server using **Streamable HTTP**. Copy the HTTPS URL and token into the client, or use **Copy JSON** if your client accepts an `mcpServers` JSON configuration. For clients that ask for a header, set `Authorization` to `Bearer YOUR_TOKEN`. The client must support supplying a custom bearer credential and receiving JSON responses. [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

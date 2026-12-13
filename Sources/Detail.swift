@@ -19,7 +19,10 @@ struct NoteDetail: View {
             controls
             line
             VStack(alignment: .leading, spacing: 0) {
-                heading
+                if let date = note.journalDay.flatMap(JournalDay.date) {
+                    JournalHeading(workspace: workspace, note: note, date: date, palette: palette,
+                                   titleFocused: $titleFocused)
+                } else { heading }
                 line.padding(.top, 20).padding(.bottom, 17)
                 content
             }
@@ -240,7 +243,7 @@ struct NoteDetail: View {
 
     private var editorPane: some View {
         VStack(alignment: .leading, spacing: 8) {
-            formatBar
+            if !workspace.focusMode { formatBar }
             ZStack(alignment: .topLeading) {
                 MarkdownEditor(text: note.body, size: workspace.fontSize, palette: palette,
                                focusRequest: workspace.focusRequest?.target == .editor ? workspace.focusRequest?.id : nil,
@@ -249,7 +252,7 @@ struct NoteDetail: View {
                     workspace.library.change(note) { $0.body = value }
                 }
                 if note.body.isEmpty {
-                    Text("Start writing in Markdown…")
+                    Text(note.journalDay == nil ? "Start writing in Markdown…" : "Start writing…")
                         .font(.system(size: CGFloat(workspace.fontSize), design: .monospaced))
                         .foregroundStyle(palette.soft)
                         .padding(.top, 3)
@@ -263,7 +266,7 @@ struct NoteDetail: View {
     }
 
     private var previewPane: some View {
-        let heading = mode.usesTwoPanes && !note.title.isEmpty ? note.channelTitle : nil
+        let heading = note.journalDay == nil && mode.usesTwoPanes && !note.title.isEmpty ? note.channelTitle : nil
         return VStack(alignment: .leading, spacing: 8) {
             if mode.usesTwoPanes {
                 HStack {

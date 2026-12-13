@@ -34,6 +34,8 @@ interface ListOptions {
   folderID?: string | null;
   query?: string;
   summaryOnly?: boolean;
+  mcpOnly?: boolean;
+  journalDay?: string;
   offset?: number;
 }
 
@@ -79,19 +81,24 @@ function activeWriteGrant(parameter: "?5" | "?6" | "?8", management: boolean): s
   )`;
 }
 
+// Apply before search and pagination, including when a grant covers all future channels.
+const visibleToMCP = "(json_extract(payload, '$.journalDay') IS NULL OR json_extract(payload, '$.journalMCP') = 1)";
+
 function writeTarget(mutation: SyncMutation, destination: "?6" | "?7" | "?9"): string {
   const trashState = mutation.fields?.trashed === false ? 1 : 0;
   const record = mutation.baseRevision === 0 ? "1" : `EXISTS (
     SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = ?3 AND id = ?4
       AND payload IS NOT NULL
-      ${mutation.kind === "channel" ? `AND json_extract(payload, '$.trashed') = ${trashState}` : ""}
+      ${mutation.kind === "channel" ? `AND json_extract(payload, '$.trashed') = ${trashState} AND ${visibleToMCP}` : ""}
   )`;
   const emptyServer = mutation.deleted ? ` AND NOT EXISTS (
     SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = 'channel' AND payload IS NOT NULL
       AND json_extract(payload, '$.folderID') = ?4
   )` : "";
-  return `${record}${emptyServer} AND (${destination} IS NULL OR EXISTS (
+  const journal = mutation.fields?.journalDay !== undefined;
+  return `${record}${emptyServer} AND (${journal ? "0" : `${destination} IS NULL`} OR EXISTS (
     SELECT 1 FROM sync_records WHERE account_id = ?1 AND kind = 'server' AND id = ${destination} AND payload IS NOT NULL
+      ${journal ? "AND json_extract(payload, '$.journalMCPCreation') = 1" : ""}
   ))`;
 }
 
@@ -122,6 +129,8 @@ export class NoteStore {
           ELSE payload END AS payload
       FROM sync_records
       WHERE account_id = ?1 AND kind = ?2 AND id > ?3 AND payload IS NOT NULL
+        AND (?12 = 0 OR ${visibleToMCP})
+        AND (?13 IS NULL OR json_extract(payload, '$.journalDay') = ?13)
         AND (?4 = 0 OR json_extract(payload, '$.trashed') = 0)
         AND (?5 IS NULL OR id IN (SELECT value FROM json_each(?5)))
         AND (?9 = 0 OR json_extract(payload, '$.folderID') IS ?10)
@@ -139,7 +148,7 @@ export class NoteStore {
       channelIds ? JSON.stringify(channelIds) : null, JSON.stringify(terms),
       Math.max(1, Math.min(101, limit)), options.summaryOnly ? 1 : 0,
       options.folderID === undefined ? 0 : 1, options.folderID?.toLowerCase() ?? null,
-      options.offset ?? 0).all<RecordRow>();
+      options.offset ?? 0, options.mcpOnly ? 1 : 0, options.journalDay ?? null).all<RecordRow>();
     return results.map((row) => record(row));
   }
 
@@ -148,7 +157,7 @@ export class NoteStore {
       SELECT id, json_extract(payload, '$.title') AS title
       FROM sync_records
       WHERE account_id = ?1 AND kind = 'channel' AND id > ?2
-        AND payload IS NOT NULL AND json_extract(payload, '$.trashed') = 0
+        AND payload IS NOT NULL AND json_extract(payload, '$.trashed') = 0 AND ${visibleToMCP}
       ORDER BY id LIMIT ?3
     `).bind(this.accountId, afterId.toLowerCase(),
       Math.max(1, Math.min(100, limit))).all<{ id: string; title: string }>();
@@ -197,6 +206,10 @@ export class NoteStore {
       if (guard && ((mutation.deleted && (kind !== "server" || baseRevision === 0)) ||
                     (baseRevision === 0 && mutation.fields?.trashed === true))) {
         throw new SyncError("This change is outside the MCP edit permission.");
+      }
+      if (guard && (mutation.fields?.journalMCPCreation !== undefined ||
+          (baseRevision !== 0 && Object.keys(mutation.fields ?? {}).some(field => field.startsWith("journal"))))) {
+        throw new SyncError("MCP cannot change journal permissions or dates.");
       }
       const management = kind === "server" || baseRevision === 0 ||
         Object.keys(mutation.fields ?? {}).some(field => field !== "body" && field !== "updated");

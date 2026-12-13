@@ -9,12 +9,17 @@ export interface ChannelValue {
   trashed: boolean;
   created: string;
   updated: string;
+  journalDay?: string;
+  journalZone?: string;
+  journalProject?: string | null;
+  journalMCP?: boolean;
 }
 
 export interface ServerValue {
   name: string;
   color: number;
   icon: string | null;
+  journalMCPCreation?: boolean;
 }
 
 export interface RecordValue {
@@ -107,6 +112,19 @@ function checkedDate(value: unknown, label: string): string {
   return value;
 }
 
+function checkedJournal(fields: Record<string, unknown>): Partial<ChannelValue> {
+  const { journalDay, journalZone, journalProject, journalMCP } = fields;
+  if ([journalDay, journalZone, journalProject, journalMCP].every(value => value === undefined)) return {};
+  if (typeof journalDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(journalDay)) throw new SyncError("Invalid journal day.");
+  checkedDate(journalDay + "T00:00:00Z", "journal day");
+  if (journalProject !== null && !isID(journalProject)) throw new SyncError("Invalid journal project.");
+  return {
+    journalDay, journalZone: checkedString(journalZone, "journal time zone", 128),
+    journalProject: journalProject?.toLowerCase() ?? null,
+    journalMCP: checkedBoolean(journalMCP, "journal permission"),
+  };
+}
+
 function checkedChannel(fields: Record<string, unknown>): ChannelValue {
   const { folderID, tags } = fields;
   if (folderID !== null && !isID(folderID)) throw new SyncError("Invalid folderID.");
@@ -120,6 +138,7 @@ function checkedChannel(fields: Record<string, unknown>): ChannelValue {
     trashed: checkedBoolean(fields.trashed, "trashed"),
     created: checkedDate(fields.created, "created"),
     updated: checkedDate(fields.updated, "updated"),
+    ...checkedJournal(fields),
   };
 }
 
@@ -130,6 +149,9 @@ function checkedServer(fields: Record<string, unknown>): ServerValue {
   return {
     name: checkedString(fields.name, "name", 1024),
     color: fields.color,
+    ...(fields.journalMCPCreation !== undefined && {
+      journalMCPCreation: checkedBoolean(fields.journalMCPCreation, "journal creation permission"),
+    }),
     icon: fields.icon === null ? null : checkedString(fields.icon, "icon", 128),
   };
 }
@@ -153,8 +175,9 @@ export function parseMutation(input: unknown): SyncMutation {
   }
 
   const allowed = input.kind === "channel"
-    ? ["title", "body", "folderID", "tags", "pinned", "trashed", "created", "updated"]
-    : ["name", "color", "icon"];
+    ? ["title", "body", "folderID", "tags", "pinned", "trashed", "created", "updated",
+      "journalDay", "journalZone", "journalProject", "journalMCP"]
+    : ["name", "color", "icon", "journalMCPCreation"];
   const sorted = Object.entries(fields ?? {}).sort(([left], [right]) => left.localeCompare(right));
   for (const [key] of sorted) {
     if (!allowed.includes(key) || (input.baseRevision !== 0 && key === "created") ||

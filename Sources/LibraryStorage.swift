@@ -70,6 +70,7 @@ struct LibrarySettings: Codable, Equatable, Sendable {
     var lastLaunchedVersion: String?
     var channelColors: [UUID: ChannelColor]?
     var journalServerID: UUID?
+    var journalProjects: [JournalProject]?
 }
 
 struct LibraryStarterRecords: Codable, Sendable {

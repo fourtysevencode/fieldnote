@@ -223,11 +223,21 @@ enum CloudMerge {
             let title = copy.fields["title"]?.text ?? ""
             copy.fields["title"] = .text((title.isEmpty ? "Untitled" : String(title.prefix(200))) + "-conflict-" + suffix)
             copy.fields["trashed"] = .flag(false)
+            if local.fields["journalDay"] != nil { copy.fields["journalMCP"] = .flag(false) }
         } else {
+            copy.fields.removeValue(forKey: "journalMCPCreation")
             let name = copy.fields["name"]?.text ?? "Server"
             copy.fields["name"] = .text(String(name.prefix(200)) + " (conflict " + suffix + ")")
         }
-        return Result(current: remote, copy: copy, conflicted: true)
+        // A concurrent edit must not discard the local user's revocation on the original.
+        var current = remote
+        if local.fields["journalMCP"] == .flag(false), current?.fields["journalDay"] != nil {
+            current?.fields["journalMCP"] = .flag(false)
+        }
+        if local.fields["journalMCPCreation"] == .flag(false), current?.kind == .server {
+            current?.fields["journalMCPCreation"] = .flag(false)
+        }
+        return Result(current: current, copy: copy, conflicted: true)
     }
 
     private static func body(base: String, local: String, remote: String) -> String? {

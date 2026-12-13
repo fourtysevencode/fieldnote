@@ -92,6 +92,8 @@ def verify(connection, url, full_access):
     status, result = rpc("tools/list")
     assert status == 200
     names = {entry["name"].removeprefix("fieldnote_") for entry in result["result"]["tools"]}
+    assert tool("read_channel", {"channel_id": connection["journal"]})["isError"]
+    assert not tool("list_channels", {"journal_date": "2026-12-13"})["structuredContent"]["channels"]
     read_tools = {"list_channels", "search_channels", "read_channel"}
     if full_access:
         assert names == read_tools | {

@@ -20,7 +20,8 @@ enum FieldnoteMCP {
         }
 
         func allows(_ note: Note) -> Bool {
-            switch self {
+            guard note.journalDay == nil || note.journalMCP == true else { return false }
+            return switch self {
             case .local, .online(.full): true
             case .online(.readOnly(let channels)): !note.trashed && channels.contains(note.id)
             }
@@ -119,16 +120,24 @@ enum FieldnoteMCP {
             let tags = try channelTags(arguments, library: library) ?? []
             let pinned = try arguments.boolean("pinned")
             try checkBeforeWrite(library)
-            let note = library.create(title: title, body: body, folder: server, tags: tags, pinned: pinned)
+            let day = try journalDate(arguments)
+            if day != nil {
+                guard let server, library.folder(server)?.journalMCPCreation == true else {
+                    throw ToolProblem("Choose a Journal server with MCP creation enabled.")
+                }
+            }
+            let note = library.create(title: title, body: body, folder: server, tags: tags, pinned: pinned,
+                                      journalDay: day, journalZone: day == nil ? nil : TimeZone.current.identifier,
+                                      journalMCP: day == nil ? nil : true)
             try checkAfterWrite(library, changeID: identifier(note.id))
             return ["channel": channelState(note)]
         case .updateChannel:
-            let note = try findChannel(arguments, library: library)
+            let note = try findChannel(arguments, library: library, access: access)
             guard !note.trashed else { throw ToolProblem("Restore this channel from Trash before editing it.") }
             try verifyRevision(arguments, actual: revision(note))
             return try editChannel(note, arguments: arguments, workspace: workspace)
         case .trashChannel, .restoreChannel:
-            let note = try findChannel(arguments, library: library)
+            let note = try findChannel(arguments, library: library, access: access)
             try verifyRevision(arguments, actual: revision(note))
             return try setTrash(tool == .trashChannel, note: note, workspace: workspace)
         case .listServers:
@@ -171,6 +180,14 @@ enum FieldnoteMCP {
         }
     }
 
+    private static func journalDate(_ arguments: Arguments) throws -> String? {
+        guard let value = try arguments.string("journal_date", maxBytes: 10) else { return nil }
+        guard JournalDay.date(value) != nil else {
+            throw ToolProblem("Use a valid journal_date in YYYY-MM-DD format.")
+        }
+        return value
+    }
+
     private static func listChannels(_ arguments: Arguments, library: Library, access: Access) throws -> Object {
         let query = try arguments.string("query", maxBytes: 1024) ?? ""
         let terms = Note.normalized(query).split(whereSeparator: \.isWhitespace)
@@ -188,7 +205,9 @@ enum FieldnoteMCP {
         let includeTrash = try arguments.boolean("include_trashed")
         let offset = try arguments.integer("offset", default: 0, range: 0...Int.max)
         let limit = try arguments.integer("limit", default: 30, range: 1...pageLimit)
+        let day = try journalDate(arguments)
         let matches = orderedNotes(library.notes.filter { note in
+            (day == nil || note.journalDay == day) &&
             access.allows(note) && (includeTrash || !note.trashed) &&
                 (!arguments.has("server_id") || note.folderID == server) &&
                 note.matches(terms)
@@ -331,7 +350,7 @@ enum FieldnoteMCP {
         return ["contents": [["uri": uri, "mimeType": "text/markdown", "text": markdown]]]
     }
 
-    private static func findChannel(_ arguments: Arguments, library: Library, access: Access = .local) throws -> Note {
+    private static func findChannel(_ arguments: Arguments, library: Library, access: Access) throws -> Note {
         let id = try arguments.requiredUUID("channel_id")
         guard let note = library.notes.first(where: { $0.id == id && access.allows($0) }) else {
             throw ToolProblem("Channel does not exist.")
@@ -393,9 +412,11 @@ enum FieldnoteMCP {
     private static func resourceURI(_ note: Note) -> String { resourcePrefix + identifier(note.id) + ".md" }
 
     private static func channelSummary(_ note: Note, excerpt: String) -> Object {
-        ["id": identifier(note.id), "title": note.displayTitle,
+        var value: Object = ["id": identifier(note.id), "title": note.displayTitle,
          "server_id": note.folderID.map { identifier($0) as Any } ?? NSNull(), "tags": note.tags,
          "pinned": note.pinned, "trashed": note.trashed, "excerpt": excerpt, "uri": resourceURI(note)]
+        if let day = note.journalDay { value["journal_date"] = day }
+        return value
     }
 
     private static func channelState(_ note: Note) -> Object {
@@ -405,7 +426,9 @@ enum FieldnoteMCP {
     }
 
     private static func serverState(_ folder: Folder) -> Object {
-        ["id": identifier(folder.id), "name": folder.name, "icon": folder.symbol, "revision": revision(folder)]
+        var value: Object = ["id": identifier(folder.id), "name": folder.name, "icon": folder.symbol, "revision": revision(folder)]
+        if let enabled = folder.journalMCPCreation { value["journalMCPCreation"] = enabled }
+        return value
     }
 
     private static func revision(_ note: Note) -> String {
@@ -579,6 +602,7 @@ enum FieldnoteMCP {
             let icon = Self.field("string", "One of the symbols returned by fieldnote_list_servers.")
             let title = Self.field("string", "The channel title on one line. A leading # is optional and spaces become hyphens.")
             let markdown = Self.field("string", "The Markdown body. The channel title is stored separately.")
+            let journalDate = Self.field("string", "Journal date in YYYY-MM-DD format. Creation requires a Journal server with MCP creation enabled.")
             let tags: Object = ["type": "array", "items": ["type": "string"], "maxItems": 32,
                                 "description": "The complete list of channel tags."]
             let pinned = Self.field("boolean", "Whether to pin this channel.")
@@ -588,6 +612,7 @@ enum FieldnoteMCP {
             case .listChannels, .searchChannels:
                 let properties: Object = [
                     "query": Self.field("string", "Words or #tags to search for."),
+                    "journal_date": journalDate,
                     "server_id": serverID,
                     "include_trashed": Self.field("boolean", "Include channels in Trash."),
                     "offset": Self.field("integer", "Offset returned as next_offset by the previous page."),
@@ -600,7 +625,9 @@ enum FieldnoteMCP {
                          "count": ["type": "integer", "minimum": 1, "maximum": FieldnoteMCP.readLimit]],
                         ["channel_id"])
             case .createChannel:
-                return (channelFields, ["title"])
+                var properties = channelFields
+                properties["journal_date"] = journalDate
+                return (properties, ["title"])
             case .updateChannel:
                 var properties = channelFields
                 properties["channel_id"] = channelID

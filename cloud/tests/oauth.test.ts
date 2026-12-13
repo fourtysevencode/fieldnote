@@ -352,6 +352,32 @@ test("hosted MCP keeps tool discovery stable while scope, write access, and revo
   const notes = new NoteStore(env.DB, account.id);
   assert.equal((await notes.get("channel", created.id))?.value?.title, "Coastal-notes");
   assert.equal((await notes.get("channel", created.id))?.value?.folderID, opened.id);
+  // A broad, pre-existing grant still requires explicit journal permissions.
+  const diary = randomUUID();
+  const entry = { title: "Sunday", markdown: "Morning pages", journal_date: "2026-12-13", server_id: diary };
+  assert.equal((await notes.apply({
+    mutationId: randomUUID(), kind: "server", id: diary, baseRevision: 0,
+    fields: { name: "Journal", icon: "book.closed.fill", color: 0 },
+  })).status, "applied");
+  assert.equal((await invoke("fieldnote_create_channel", entry)).isError, true);
+  assert.equal((await notes.apply({
+    mutationId: randomUUID(), kind: "server", id: diary, baseRevision: 1, fields: { journalMCPCreation: true },
+  })).status, "applied");
+  const journal = (await invoke("fieldnote_create_channel", entry)).structuredContent?.channel;
+  assert.ok(journal);
+  assert.match((await invoke("fieldnote_list_channels", { journal_date: entry.journal_date })).content[0].text, /Morning pages/);
+  const revokeJournal = await notes.apply({
+    mutationId: randomUUID(), kind: "channel", id: journal.id, baseRevision: 1, fields: { journalMCP: false },
+  });
+  assert.equal(revokeJournal.status, "applied");
+  assert.doesNotMatch((await invoke("fieldnote_list_channels")).content[0].text, /Morning pages/);
+  assert.doesNotMatch((await invoke("fieldnote_search_channels", { query: "Morning" })).content[0].text, /Morning pages/);
+  assert.equal((await invoke("fieldnote_read_channel", { channel_id: journal.id })).isError, true);
+  assert.equal((await editChannel(journal.id, "2")).result.isError, true);
+  assert.equal((await notes.apply({
+    mutationId: randomUUID(), kind: "channel", id: journal.id, baseRevision: 2, fields: { body: "stale write" },
+  }, { grantId })).status, "invalid");
+  assert.equal((await notes.get("channel", journal.id))?.value?.body, entry.markdown);
   const servers = (await invoke("fieldnote_list_servers")).content[0].text;
   assert.match(servers, /Outdoors/);
   assert.doesNotMatch(servers, /Other account server/);

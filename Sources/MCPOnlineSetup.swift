@@ -50,7 +50,7 @@ struct MCPOnlineSetup: View {
     }
 
     private var setup: some View {
-        let notes = workspace.library.notes(in: .all).sorted {
+        let notes = workspace.library.notes(in: .all).filter { $0.journalDay == nil || $0.journalMCP == true }.sorted {
             $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
         }
         return VStack(alignment: .leading, spacing: 11) {
@@ -61,7 +61,7 @@ struct MCPOnlineSetup: View {
             .pickerStyle(.segmented)
 
             Text(fullAccess
-                 ? "Read and change the entire Fieldnote library, including channels in Trash."
+                 ? "Read and change channels, including Trash. Journal entries require separate MCP approval."
                  : "Read the channels you select.")
                 .foregroundStyle(palette.muted)
             Picker("HTTPS connection", selection: $method) {

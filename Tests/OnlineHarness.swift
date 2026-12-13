@@ -19,10 +19,20 @@ import AppKit
             let unshared = library.create(title: "Test unshared channel", body: "Private fixture.")
             let trashed = library.create(title: "Test trashed channel", body: "Trashed fixture.")
             library.change(trashed, immediate: true) { $0.trashed = true }
+            let journal = library.create(body: "Journal fixture.", journalDay: "2026-12-13", journalZone: "UTC")
+            precondition(library.cloudRecords()[journal.id] == nil)
+            library.change(journal, immediate: true) { $0.journalShared = true }
+            let local = library.cloudRecords()[journal.id]!
+            precondition(local.fields["journalMCP"] == .flag(false))
+            var remote = local
+            remote.fields["journalMCP"] = .flag(true)
+            let conflict = CloudMerge.conflict(local: local, remote: remote)
+            precondition(conflict.current?.fields["journalMCP"] == .flag(false))
+            precondition(conflict.copy?.fields["journalMCP"] == .flag(false))
             let route = mode == "quick" ? MCPOnlineRoute.temporaryLink : .ownHTTPS(
                 url: URL(string: "https://fieldnote.example.test/mcp")!, port: UInt16(input[3])!
             )
-            let access: MCPOnlineAccess = input[4] == "full" ? .full : .readOnly([shared.id, trashed.id])
+            let access: MCPOnlineAccess = input[4] == "full" ? .full : .readOnly([shared.id, trashed.id, journal.id])
             workspace.startOnlineMCP(access: access, route: route)
             while workspace.onlineMCP.starting { try? await Task.sleep(for: .milliseconds(100)) }
 
@@ -32,6 +42,7 @@ import AppKit
                     "url": mode == "quick" ? connection.url.absoluteString : connection.localEndpoint,
                     "localURL": connection.localEndpoint,
                     "token": connection.token,
+                    "journal": journal.id.uuidString.lowercased(),
                     "shared": shared.id.uuidString.lowercased(),
                     "unshared": unshared.id.uuidString.lowercased(),
                     "trashed": trashed.id.uuidString.lowercased()

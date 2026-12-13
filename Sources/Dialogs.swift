@@ -22,7 +22,21 @@ struct WorkspaceDialog: View {
             switch sheet {
             case .shortcuts: shortcuts
             case .settings:
-                if mcpPanel == .online {
+                if mcpPanel == .integrations {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            JournalProviderSettings()
+                            if let id = workspace.journalServerID, let server = workspace.library.folder(id) {
+                                Divider()
+                                Toggle("Allow MCP clients with write access to create journal entries",
+                                       isOn: Binding(get: { server.journalMCPCreation == true },
+                                                     set: { workspace.library.setJournalCreation($0, server: id) }))
+                                Text("Existing entries have separate access controls in the Journal.")
+                                    .font(.callout).foregroundStyle(palette.muted)
+                            }
+                        }.padding(4)
+                    }.frame(height: 410)
+                } else if mcpPanel == .online {
                     MCPOnlineSetup(workspace: workspace, palette: palette)
                 } else if mcpPanel == .cloudAccount {
                     CloudAccountSettings(workspace: workspace, palette: palette)
@@ -106,6 +120,7 @@ struct WorkspaceDialog: View {
         case .shortcuts: "Keyboard Shortcuts"
         case .settings:
             switch mcpPanel {
+            case .integrations: "Integrations"
             case .manual: "Manual MCP Setup"
             case .online: "Online MCP"
             case .cloudAccount: "Fieldnote Account"
@@ -158,6 +173,7 @@ struct WorkspaceDialog: View {
                 }
             }
             settingsGroup("Connections") {
+                Button("Integrations…") { workspace.mcpPanel = .integrations }
                 Button("Account and Sync…") { workspace.mcpPanel = .cloudAccount }
                 mcpSettings
             }
@@ -225,6 +241,7 @@ struct WorkspaceDialog: View {
         HStack(alignment: .top, spacing: 23) {
             VStack(alignment: .leading, spacing: 16) {
                 shortcutGroup("Navigate", [
+                    ("Back / Forward", "⌘[ / ⌘]"), ("Journal", "⌥⌘J"), ("Insert Music or Activity", "⌥⌘I"),
                     ("Quick Search", "⌘K / ⌘F"), ("Choose search result", "↑ ↓ / ↵"),
                     ("Focus servers / channels", "⌘1 / ⌘2"), ("Focus editor / title", "⌘3 / ⌘R"),
                     ("Find in channel", "⌥⌘F"), ("Toggle focus mode", "⇧⌘D")

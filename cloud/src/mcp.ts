@@ -36,7 +36,9 @@ const page = {
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - pageLimit).optional(),
   limit: z.number().int().min(1).max(pageLimit).optional(),
 };
+const journalDate = z.iso.date().optional().describe("Journal day (YYYY-MM-DD). Requires a Journal server with MCP creation enabled when creating.");
 const list = z.strictObject({
+  journal_date: journalDate,
   query: z.string().max(1024).optional(),
   server_id: serverID.optional(),
   include_trashed: z.boolean().optional(),
@@ -56,7 +58,7 @@ const channelFields = {
   tags: tags.optional(),
   pinned: z.boolean().optional(),
 };
-const createChannel = z.strictObject({ ...channelFields, title: channelTitle });
+const createChannel = z.strictObject({ ...channelFields, title: channelTitle, journal_date: journalDate });
 const changeChannel = z.strictObject({ channel_id: recordID, expected_revision: expectedRevision });
 const edit = changeChannel.extend({
   ...channelFields,
@@ -119,6 +121,7 @@ function toolError(text: string) {
 function channelSummary(record: SyncRecord<"channel">) {
   const note = record.value!;
   return {
+    ...(note.journalDay && { journal_date: note.journalDay }),
     id: record.id, title: note.title, server_id: note.folderID, tags: note.tags, pinned: note.pinned,
     trashed: note.trashed, revision: String(record.revision), excerpt: Array.from(note.body.slice(0, 500)).slice(0, 240).join(""),
     uri: channelURI(record.id),
@@ -151,7 +154,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
   async function readShared(id: string, includeTrash = false) {
     if (!isID(id) || (!all && !allowedIDs.has(id.toLowerCase()))) return null;
     const record = await store.get("channel", id);
-    return record?.value && (includeTrash || !record.value.trashed) ? record : null;
+    return record?.value && (!record.value.journalDay || record.value.journalMCP === true) && (includeTrash || !record.value.trashed) ? record : null;
   }
 
   async function sharedChannels(input: z.infer<typeof list>) {
@@ -159,6 +162,7 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
     const offset = input.offset ?? 0;
     const limit = input.limit ?? 30;
     const rows = await store.list("channel", limit + 1, "", {
+      mcpOnly: true, journalDay: input.journal_date,
       channelIds: all ? undefined : [...allowedIDs], nonTrash: !input.include_trashed || !canManage(), summaryOnly: true, folderID, offset,
       query: input.query?.replace(/(^|\s)#/g, "$1"),
     });
@@ -215,10 +219,16 @@ export function buildMCP(store: NoteStore, grant: Grant, scopes: string[]): Serv
         if (!canManage()) return managementError();
         const parsed = createChannel.safeParse(params.arguments);
         if (!parsed.success) return toolError("Invalid channel creation parameters.");
+        const journalDay = parsed.data.journal_date;
+        if (journalDay && (!parsed.data.server_id ||
+            !(await store.get("server", parsed.data.server_id))?.value?.journalMCPCreation)) {
+          return toolError("Choose a Journal server with MCP creation enabled.");
+        }
         const now = new Date().toISOString();
         return commit({
           kind: "channel", id: crypto.randomUUID(), baseRevision: 0,
           fields: {
+            ...(journalDay && { journalDay, journalZone: "UTC", journalProject: null, journalMCP: true }),
             body: parsed.data.markdown ?? "", folderID: null, tags: [], pinned: false,
             trashed: false, created: now, updated: now, ...channelMetadata(parsed.data),
           },

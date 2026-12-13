@@ -36,10 +36,20 @@ Every regular Fieldnote build opens the same **Documents/Fieldnote** library, in
 ## Organize and write
 
 - Use **File → Reminders…** to create and manage countdowns and scheduled alerts. The bell in the editor toolbar or **⇧⌘B** opens **Insert Reminder…**. Create a reminder, pick an upcoming event under **From Calendar**, or reuse one under **Saved**. Open the resulting link in the preview to see the countdown, mark it complete, or reopen it.
-- Use **File → Journal** to open today’s daily channel or choose a date. Journal entries are regular channels in the Journal server.
+- Use **⌥⌘J** for today’s journal. Navigate back and forward with **⌘[** and **⌘]**.
 - Use **Copy Channel Link** or **Copy Server Link**, then paste the Markdown link into another Fieldnote note. Open the link from the preview. Choose **Channel Color** from a channel’s context menu to color its icon on this Mac.
 - In **Format**, insert a Markdown table with **⇧⌘7** or the current date and time with **⇧⌘;**. In Live View, double-click a rendered block or focus it and press Return to edit it.
 - In **Settings → Account and Sync**, use **Sign In…** to save your Fieldnote session in Keychain, even for Calendar only. Fieldnote opens local notes first and restores the session silently. If macOS can’t read an older Keychain item, sign in once to save a new session.
+
+## Journal
+
+Open the book in the server rail. Select a day, then press Return to write. Use ⌘N for another entry on that day. Click the month to browse the year. Brighter dots mean more entries. Use **All entries → New Project** to group writing by project. Project names, icons and colors stay on this Mac.
+
+Focus the calendar with ⌘2. Arrows move by day or week, ⌥← and ⌥→ change months, and ⌥↑ and ⌥↓ move between entries.
+
+New entries stay in the local Documents/Fieldnote library. Click **Local** beside the project to include the entry in Cloud Sync or grant [MCP access](MCP.md#journal-permissions) separately. Previously dated channels in the original journal retain regular channel access. Local storage does not prevent macOS Documents sync or backups.
+
+**Settings → Integrations** uses your own provider credentials stored in Keychain. For Spotify register `http://127.0.0.1:49821/callback` as the loopback redirect and enter your app client ID. For Strava use a personal app with callback domain `127.0.0.1` and enter the client ID and secret. Hevy requires a Pro API key. Use **⌥⌘I** to choose music or workouts, or paste a supported link without connecting. Spotify history depends on the plays available from Spotify. Disconnecting removes saved credentials and keeps inserted Markdown.
 
 ## Calendars and event links
 

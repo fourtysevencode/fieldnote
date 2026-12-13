@@ -50,15 +50,23 @@ def run(bundle):
                    FIELDNOTE_LEGACY_LIBRARY_PATH=str(legacy), FIELDNOTE_MCP_INSTANCE=instance)
         server_id = str(uuid.uuid4()).upper()
         note_id = str(uuid.uuid4()).upper()
+        journal_id = str(uuid.uuid4()).upper()
+        private_id = str(uuid.uuid4()).upper()
         (legacy / "Notes").mkdir(parents=True)
         (legacy / "Folders.json").write_text(json.dumps([
-            {"id": server_id, "name": "Studio", "color": 0, "icon": "book.closed.fill"}
+            {"id": server_id, "name": "Studio", "color": 0, "icon": "book.closed.fill"},
+            {"id": journal_id, "name": "Journal", "color": 1, "icon": "book.closed.fill", "journalMCPCreation": True}
         ]))
         old_note = legacy / "Notes" / (note_id + ".json")
         old_note.write_text(json.dumps({
             "id": note_id, "title": "Café research", "body": "## Ideas\n\n- [ ] Test migration",
             "folderID": server_id, "tags": ["planning"], "pinned": True, "trashed": False,
             "created": 1, "updated": 1,
+        }))
+        (legacy / "Notes" / (private_id + ".json")).write_text(json.dumps({
+            "id": private_id, "title": "Unshared", "body": "Quiet morning",
+            "folderID": journal_id, "tags": [], "pinned": False, "trashed": False,
+            "created": 1, "updated": 1, "journalDay": "2026-12-13", "journalShared": True,
         }))
         previous_settings = {"mcpEnabled": True, "theme": "True Black", "blackAccent": "Mint", "mode": "Live"}
         (legacy / "Settings.json").write_text(json.dumps(previous_settings))
@@ -93,6 +101,18 @@ def run(bundle):
             assert exported["contents"][0]["text"].startswith("# Café-research\n")
             blocked = rpc(executable, env, "resources/read", {"uri": "file:///tmp/unrelated.md"})
             assert json.loads(blocked.stdout)["error"]["code"] == -32602
+
+            private_uri = f"fieldnote://channels/{private_id.lower()}.md"
+            assert private_uri not in str(result(executable, env, "resources/list"))
+            assert "error" in json.loads(rpc(executable, env, "resources/read", {"uri": private_uri}).stdout)
+            assert tool(executable, env, "read_channel", {"channel_id": private_id}).get("isError")
+            assert not check_ok(tool(executable, env, "search_channels", {"query": "Quiet"}))["channels"]
+            entry = {"journal_date": "2026-12-13", "title": "Weekly", "markdown": "Wrap up"}
+            assert tool(executable, env, "create_channel", {**entry, "server_id": server_id}).get("isError")
+            allowed = check_ok(tool(executable, env, "create_channel", {**entry, "server_id": journal_id}))["channel"]
+            journal = check_ok(tool(executable, env, "list_channels", {"journal_date": entry["journal_date"]}))
+            assert [item["id"] for item in journal["channels"]] == [allowed["id"]]
+            assert allowed["journal_date"] == entry["journal_date"]
 
             created = check_ok(tool(executable, env, "create_channel", {
                 "title": "#Release \t smoke", "markdown": "## First\n\nA draft.",

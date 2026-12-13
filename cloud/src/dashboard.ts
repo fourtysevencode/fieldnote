@@ -109,7 +109,7 @@ export async function dashboard(request: Request, env: Env, store: AuthStore): P
         if (!selected.length || selected.some(id => typeof id !== "string" || !isID(id))) {
           return new Response(null, { status: 400, headers: noStore });
         }
-        const allowed = await notes.list("channel", 100, "", { channelIds: selected, nonTrash: true, summaryOnly: true });
+        const allowed = await notes.list("channel", 100, "", { channelIds: selected, nonTrash: true, summaryOnly: true, mcpOnly: true });
         if (allowed.length !== selected.length) return new Response(null, { status: 400, headers: noStore });
       }
       const deadline = mode === "write" ? (duration === "keep" ? "keep" : Date.now() + seconds! * 1000) : null;

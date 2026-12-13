@@ -7,6 +7,7 @@ struct Folder: Codable, Identifiable, Hashable, Sendable {
     var name: String
     var color: Int
     var icon: String?
+    var journalMCPCreation: Bool?
 
     static let icons = [
         ("folder.fill", "Folder"), ("pencil.and.outline", "Studio"), ("house.fill", "Home"),
@@ -33,6 +34,11 @@ struct NoteRecord: Codable, Sendable {
     var pinned = false
     var trashed = false
     var created = Date()
+    var journalDay: String?
+    var journalZone: String?
+    var journalProject: UUID?
+    var journalShared: Bool?
+    var journalMCP: Bool?
     var updated = Date()
 }
 
@@ -55,12 +61,18 @@ enum NoteSort: String, CaseIterable {
     private(set) var tags: [String]
     private(set) var pinned: Bool
     private(set) var trashed: Bool
+    private(set) var journalDay: String?
+    private(set) var journalZone: String?
+    private(set) var journalProject: UUID?
+    private(set) var journalShared: Bool?
+    private(set) var journalMCP: Bool?
     private(set) var updated: Date
+    private(set) var hasJournalContent = false
     private(set) var summary: String
     private var searchRevision = 0
     @ObservationIgnored private var searchIndex: String?
 
-    var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    var displayTitle: String { title.isEmpty ? (journalDay ?? "Untitled") : title }
     var channelTitle: String { "#" + displayTitle }
 
     static func withoutChannelPrefix(_ name: String) -> String {
@@ -79,7 +91,8 @@ enum NoteSort: String, CaseIterable {
     }
     fileprivate var record: NoteRecord {
         NoteRecord(id: id, title: title, body: body, folderID: folderID, tags: tags, pinned: pinned,
-                   trashed: trashed, created: created, updated: updated)
+                   trashed: trashed, created: created,
+                   journalDay: journalDay, journalZone: journalZone, journalProject: journalProject, journalShared: journalShared, journalMCP: journalMCP, updated: updated)
     }
 
     init(_ record: NoteRecord, excerpt: String? = nil) {
@@ -91,8 +104,19 @@ enum NoteSort: String, CaseIterable {
         tags = record.tags
         pinned = record.pinned
         trashed = record.trashed
+        journalDay = record.journalDay
+        journalZone = record.journalZone
+        journalProject = record.journalProject
+        journalShared = record.journalShared
+        journalMCP = record.journalMCP
         updated = record.updated
         summary = excerpt ?? Self.snippet(record.body)
+        hasJournalContent = Self.hasContent(record)
+    }
+
+    private static func hasContent(_ record: NoteRecord) -> Bool {
+        record.journalDay != nil && ((!record.title.isEmpty && record.title != record.journalDay) ||
+            record.body.contains { !$0.isWhitespace })
     }
 
     @discardableResult
@@ -101,7 +125,7 @@ enum NoteSort: String, CaseIterable {
         changes(&draft)
         draft.title = Self.channelName(draft.title)
         let textChanged = title != draft.title || body != draft.body
-        if textChanged || tags != draft.tags {
+        if textChanged || tags != draft.tags || journalDay != draft.journalDay {
             searchIndex = nil
             searchRevision += 1
         }
@@ -111,7 +135,14 @@ enum NoteSort: String, CaseIterable {
         if folderID != draft.folderID { folderID = draft.folderID }
         if pinned != draft.pinned { pinned = draft.pinned }
         if trashed != draft.trashed { trashed = draft.trashed }
+        if journalDay != draft.journalDay { journalDay = draft.journalDay }
+        if journalZone != draft.journalZone { journalZone = draft.journalZone }
+        if journalProject != draft.journalProject { journalProject = draft.journalProject }
+        if journalShared != draft.journalShared { journalShared = draft.journalShared }
+        if journalMCP != draft.journalMCP { journalMCP = draft.journalMCP }
         if updated != draft.updated { updated = draft.updated }
+        let filled = Self.hasContent(draft)
+        if filled != hasJournalContent { hasJournalContent = filled }
         return textChanged
     }
 
@@ -126,7 +157,7 @@ enum NoteSort: String, CaseIterable {
         guard !terms.isEmpty else { return true }
         _ = searchRevision
         if searchIndex == nil {
-            searchIndex = Self.normalized(([displayTitle, body] + tags).joined(separator: " "))
+            searchIndex = Self.normalized(([displayTitle, body, journalDay ?? ""] + tags).joined(separator: " "))
         }
         let index = searchIndex ?? ""
         return terms.allSatisfy { term in
@@ -259,8 +290,12 @@ enum NoteSort: String, CaseIterable {
     }
 
     @discardableResult
-    func create(title: String = "", body: String = "", folder: UUID? = nil, tags: [String] = [], pinned: Bool = false) -> Note {
-        let note = Note(NoteRecord(title: title, body: body, folderID: folder, tags: tags, pinned: pinned))
+    func create(title: String = "", body: String = "", folder: UUID? = nil, tags: [String] = [], pinned: Bool = false,
+                journalDay: String? = nil, journalZone: String? = nil, journalProject: UUID? = nil,
+                journalMCP: Bool? = nil) -> Note {
+        let note = Note(NoteRecord(title: title, body: body, folderID: folder, tags: tags, pinned: pinned,
+                                   journalDay: journalDay, journalZone: journalZone,
+                                   journalProject: journalProject, journalMCP: journalMCP))
         notes.append(note)
         enqueue(note, immediate: true)
         return note
@@ -346,6 +381,13 @@ enum NoteSort: String, CaseIterable {
         return folder
     }
 
+    func setJournalCreation(_ enabled: Bool, server: UUID) {
+        guard let index = folders.firstIndex(where: { $0.id == server }) else { return }
+        folders[index].journalMCPCreation = enabled
+        folderChangesPending = true
+        flush()
+    }
+
     func removeFolder(_ id: UUID) {
         guard folder(id) != nil else { return }
         do { try markCloudDeletion(id) }
@@ -427,7 +469,7 @@ enum NoteSort: String, CaseIterable {
         for folder in folders {
             records[folder.id] = folder.cloudRecord
         }
-        for note in notes { records[note.id] = note.record.cloudRecord }
+        for note in notes where note.journalDay == nil || note.journalShared == true { records[note.id] = note.record.cloudRecord }
         return records
     }
 
@@ -442,6 +484,7 @@ enum NoteSort: String, CaseIterable {
         for change in changes {
             // Replay files already written after an interrupted commit and keep any newer local edit.
             guard existing[change.id] == change.before, existing[change.id] != change.after else { continue }
+            if notes.contains(where: { $0.id == change.id && $0.journalDay != nil && $0.journalShared != true }) { continue }
             switch change.kind {
             case .channel:
                 if let after = change.after {
@@ -464,7 +507,8 @@ enum NoteSort: String, CaseIterable {
                     guard let name = after.fields["name"]?.text, let color = after.fields["color"]?.number else {
                         throw CloudSyncError.invalidResponse
                     }
-                    let folder = Folder(name, color: color, id: after.id, icon: after.fields["icon"]?.text)
+                    var folder = Folder(name, color: color, id: after.id, icon: after.fields["icon"]?.text)
+                    folder.journalMCPCreation = after.fields["journalMCPCreation"]?.flag
                     if let index = updated.firstIndex(where: { $0.id == folder.id }) { updated[index] = folder }
                     else { updated.append(folder) }
                 } else {
@@ -561,9 +605,11 @@ enum StarterLibrary {
 
 private extension Folder {
     var cloudRecord: CloudRecord {
-        CloudRecord(kind: .server, id: id, fields: [
+        var fields: CloudFields = [
             "name": .text(name), "color": .number(color), "icon": icon.map(CloudField.text) ?? .null
-        ])
+        ]
+        if let journalMCPCreation { fields["journalMCPCreation"] = .flag(journalMCPCreation) }
+        return CloudRecord(kind: .server, id: id, fields: fields)
     }
 }
 
@@ -571,11 +617,18 @@ private extension NoteRecord {
     var cloudRecord: CloudRecord {
         let dates = ISO8601DateFormatter()
         dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return CloudRecord(kind: .channel, id: id, fields: [
+        var fields: CloudFields = [
             "title": .text(title), "body": .text(body), "folderID": folderID.map { .text($0.uuidString.lowercased()) } ?? .null,
             "tags": .strings(tags), "pinned": .flag(pinned), "trashed": .flag(trashed),
             "created": .text(dates.string(from: created)), "updated": .text(dates.string(from: updated))
-        ])
+        ]
+        if let journalDay {
+            fields["journalDay"] = .text(journalDay)
+            fields["journalZone"] = .text(journalZone ?? "UTC")
+            fields["journalProject"] = journalProject.map { .text($0.uuidString.lowercased()) } ?? .null
+            fields["journalMCP"] = .flag(journalMCP == true)
+        }
+        return CloudRecord(kind: .channel, id: id, fields: fields)
     }
 
     init(cloudRecord: CloudRecord) throws {
@@ -595,5 +648,12 @@ private extension NoteRecord {
         if fields["folderID"] != .null, folderID == nil { throw CloudSyncError.invalidResponse }
         self.init(id: cloudRecord.id, title: title, body: body, folderID: folderID, tags: tags,
                   pinned: pinned, trashed: trashed, created: created, updated: updated)
+        if let day = fields["journalDay"]?.text {
+            journalDay = day
+            journalZone = fields["journalZone"]?.text
+            journalProject = fields["journalProject"]?.text.flatMap(UUID.init(uuidString:))
+            journalShared = true
+            journalMCP = fields["journalMCP"]?.flag == true
+        }
     }
 }

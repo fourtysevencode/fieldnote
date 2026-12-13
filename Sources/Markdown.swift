@@ -91,6 +91,7 @@ enum Markdown {
         th, td { padding: .48em .78em; }
         td { border-top: 1px solid var(--rule); }
         img { max-width: 100%; height: auto; }
+        \(JournalProviderPreview.style)
         .fieldnote-editable > [data-sourcepos]:focus-visible { outline: 2px solid var(--accent); }
         </style></head><body data-live-editing="\(liveEditing)">\(fragment)</body></html>
         """
@@ -117,7 +118,7 @@ struct MarkdownPreview: NSViewRepresentable {
         configuration.setURLSchemeHandler(context.coordinator.attachmentImages, forURLScheme: MediaAttachment.scheme)
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "fieldnoteEdit")
         configuration.userContentController.addUserScript(WKUserScript(
-            source: MarkdownPreviewEditing.script, injectionTime: .atDocumentEnd,
+            source: MarkdownPreviewEditing.script + "\n" + JournalProviderPreview.script, injectionTime: .atDocumentEnd,
             forMainFrameOnly: true, in: .defaultClient
         ))
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -253,7 +254,10 @@ struct MarkdownPreview: NSViewRepresentable {
             ] : [:]
             _ = try await view.callAsyncJavaScript("""
                 const position = window.scrollY;
-                if (textChanged) document.body.innerHTML = fragment;
+                if (textChanged) {
+                    document.body.innerHTML = fragment;
+                    globalThis.fieldnoteProviderLinks();
+                }
                 for (const [key, value] of Object.entries(style)) {
                     document.documentElement.style.setProperty(key, value);
                 }

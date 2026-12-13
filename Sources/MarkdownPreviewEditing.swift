@@ -62,7 +62,7 @@ enum MarkdownPreviewEditing {
     function editBlock(event) {
         if (!document.body.classList.contains("fieldnote-editable") ||
             !(event.target instanceof Element) ||
-            event.target.closest("a, button, input")) return;
+            event.target.closest("a, button, input, summary")) return;
         const container = event.target.closest("li[data-sourcepos], table[data-sourcepos]");
         let block = container ?? event.target;
         if (!container) {

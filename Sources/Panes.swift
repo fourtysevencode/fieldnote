@@ -14,6 +14,16 @@ struct ServerRail: View {
                                      target: .all, selected: workspace.folderContext == nil, color: palette.accent)
                         Rectangle().fill(palette.theme == .trueBlack ? Color.clear : palette.border)
                             .frame(width: 27, height: 1).padding(.vertical, 1)
+                        if workspace.journalServerID.flatMap(workspace.library.folder) == nil {
+                            Button { workspace.openJournalEntry() } label: {
+                                Image(systemName: "book.closed.fill")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 40, height: 40)
+                                    .background(palette.hovering, in: RoundedRectangle(cornerRadius: 16))
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("Journal").help("Journal (⌥⌘J)")
+                        }
                         ForEach(workspace.library.folders) { server in
                             serverButton(server.name, symbol: server.symbol, target: .folder(server.id),
                                          selected: workspace.folderContext == server.id, color: palette.folderColor(server.color))
